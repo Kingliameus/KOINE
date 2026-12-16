@@ -241,3 +241,37 @@ def size_report(env: Envelope, pkt: SemanticPacket | None = None) -> dict[str, i
         r["gist"] = len(pkt.gist.encode())
         r["slots"] = len(cbor2.dumps(pkt.to_wire_map().get(3, {}), canonical=True))
     return r
+
+
+def packet_to_json(pkt: SemanticPacket) -> dict[str, Any]:
+    """JSON form for storage and drafts. Never includes the vector."""
+    return {
+        "thread": pkt.thread.hex(),
+        "reply_to": pkt.reply_to.hex() if pkt.reply_to else None,
+        "intent": pkt.intent,
+        "intent_name": pkt.intent_name,
+        "slots": {k: s.model_dump() for k, s in pkt.slots.items()},
+        "gist": pkt.gist,
+        "emb_id": pkt.emb_id,
+        "urgency": pkt.urgency,
+        "reply_by": pkt.reply_by,
+        "refs": [{"uri": r.uri, "sha256": r.sha256.hex()} for r in pkt.refs],
+        "auth": pkt.auth,
+    }
+
+
+def packet_from_json(d: dict[str, Any]) -> SemanticPacket:
+    return SemanticPacket(
+        thread=bytes.fromhex(d["thread"]),
+        reply_to=bytes.fromhex(d["reply_to"]) if d.get("reply_to") else None,
+        intent=d["intent"],
+        slots=d.get("slots", {}),
+        gist=d.get("gist", ""),
+        urgency=d.get("urgency", 0),
+        reply_by=d.get("reply_by"),
+        refs=[
+            AttachmentRef(uri=r["uri"], sha256=bytes.fromhex(r["sha256"]))
+            for r in d.get("refs", [])
+        ],
+        auth=d.get("auth", 1),
+    )

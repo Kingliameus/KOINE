@@ -14,3 +14,13 @@
 - `render`: verbatim check of every slot display string, one retry, template fallback.
 - `bench`: corpus runner for the kill gate (wire bytes int8/binary vs original, rendered and MIME email).
 - Corpus: 34 realistic business emails, 118 annotated facts (`tests/corpus/corpus.toml`).
+
+## M2 — node daemon, HTTP transport, store, CLI
+- `interpreter`: strict decode → version/addressee → Ed25519 → ±10 min window → postage (non-contacts) → replay cache → policy gate (blocked/quarantine) → unseal.
+- `router`: handler registry, score = 0.6·intent + 0.4·cosine(emb, descriptors); fallback to local re-embedding of intent+gist for unknown/foreign `emb_id`; risk gate to `human_inbox`.
+- `handlers`: `human_inbox`, `scheduler` (availability JSON, accept/counter/propose, booking, per-thread cap), `auto_ack`.
+- `node`: FastAPI `POST /koine/v1/inbox`, `GET /.well-known/koine.json`; background dispatch + render; autonomy policy (auto-send vs held drafts); `approve`.
+- `store`: SQLite (WAL) contacts, packets, threads, inbox, drafts, nonces; vectors never persisted.
+- `cli`: init, serve, whoami, contact add/list/block, send, inbox, drafts, approve, stats.
+- `transport`: HTTP; WS/relay stubs. `align.py` M4 stub.
+- `examples/two_nodes.sh`, `scripts/killgate.py`, `REPORT.md`.

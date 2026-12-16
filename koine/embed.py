@@ -166,6 +166,9 @@ class EmbeddingSpace:
     def encode(self, text: str) -> bytes:
         return quantize(self.vector(text), self.quant)
 
+    def encode_vec(self, vec: np.ndarray) -> bytes:
+        return quantize(vec, self.quant)
+
     def decode(self, data: bytes) -> np.ndarray:
         return dequantize(data, self.quant, self.dims)
 

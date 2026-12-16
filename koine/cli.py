@@ -1,0 +1,226 @@
+"""koine CLI (typer)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Annotated, Any
+
+import httpx
+import typer
+
+from .config import default_home, local_tz
+from .identity import PublicIdentity
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, help="Koine node CLI")
+contact_app = typer.Typer(no_args_is_help=True, help="Manage contacts")
+app.add_typer(contact_app, name="contact")
+
+HomeOpt = Annotated[
+    Path | None, typer.Option("--home", envvar="KOINE_HOME", help="Node home directory")
+]
+_state: dict[str, Any] = {}
+
+
+@app.callback()
+def main(home: HomeOpt = None, verbose: bool = typer.Option(False, "-v")) -> None:
+    _state["home"] = (home or default_home()).expanduser()
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(message)s")
+
+
+def _node():
+    from .node import Node
+
+    home: Path = _state["home"]
+    if not (home / "config.json").exists():
+        typer.echo(f"no node at {home}; run `koine init` first", err=True)
+        raise typer.Exit(1)
+    return Node(home)
+
+
+def _out(obj: Any) -> None:
+    typer.echo(json.dumps(obj, indent=2, default=str))
+
+
+@app.command()
+def init(
+    name: str = typer.Option(..., help="Display name"),
+    port: int = typer.Option(7420),
+    host: str = typer.Option("127.0.0.1"),
+    endpoint: str = typer.Option("", help="Public base URL (default http://host:port)"),
+    tz: str = typer.Option("", help="IANA time zone (default: local)"),
+    autonomy: int = typer.Option(1, min=0, max=2),
+    embedder: str = typer.Option("auto", help="auto | nomic | nomic-binary | hash | hash-binary"),
+) -> None:
+    """Create a node: keypair (0600), config, availability."""
+    from .embed import default_emb_id
+    from .node import Node
+
+    cfg = Node.init(
+        _state["home"], name, host=host, port=port, endpoint=endpoint, tz=tz or local_tz(),
+        autonomy=autonomy, emb_id=default_emb_id(embedder),
+    )  # fmt: skip
+    node = Node(_state["home"])
+    typer.echo(f"initialised {cfg.name} at {_state['home']}")
+    typer.echo(f"did:      {node.did}")
+    typer.echo(f"endpoint: {cfg.endpoint}  emb_id: {cfg.emb_id}  tz: {cfg.tz}")
+
+
+@app.command()
+def whoami(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Print this node's DID (or its well-known document)."""
+    node = _node()
+    if as_json:
+        _out(node.well_known())
+    else:
+        typer.echo(node.did)
+
+
+@app.command()
+def serve() -> None:
+    """Run the node daemon."""
+    import uvicorn
+
+    from .node import create_app
+
+    node = _node()
+    logging.getLogger("koine").setLevel(logging.INFO)
+    typer.echo(f"koine node {node.config.name} {node.did} on {node.config.endpoint}")
+    uvicorn.run(create_app(node), host=node.config.host, port=node.config.port, log_level="warning")
+
+
+@contact_app.command("add")
+def contact_add(
+    did: str,
+    endpoint: str,
+    trust: bool = typer.Option(False, "--trust", help="Allow auto-handlers and auto-replies"),
+    name: str = typer.Option("", help="Display name (default: from .well-known)"),
+) -> None:
+    """Add a contact by DID and endpoint."""
+    node = _node()
+    pub = PublicIdentity.from_did(did)
+    if not name:
+        try:
+            wk = httpx.get(endpoint.rstrip("/") + "/.well-known/koine.json", timeout=3).json()
+            if wk.get("did") != pub.did:
+                typer.echo("warning: endpoint advertises a different DID", err=True)
+            name = wk.get("name") or ""
+        except (httpx.HTTPError, ValueError):
+            pass
+    c = node.add_contact(pub.did, endpoint, name or pub.did[-8:], trusted=trust)
+    typer.echo(f"added {c.name} ({c.trust}) {c.did} @ {c.endpoint}")
+
+
+@contact_app.command("list")
+def contact_list() -> None:
+    for c in _node().store.contacts():
+        typer.echo(f"{c.name:<12} {c.trust:<8} {c.did}  {c.endpoint}")
+
+
+@contact_app.command("block")
+def contact_block(ref: str) -> None:
+    node = _node()
+    c = node.contact(ref)
+    node.store.set_trust(c.did, "blocked")
+    typer.echo(f"blocked {c.name}")
+
+
+@app.command()
+def send(
+    to: str = typer.Argument(..., help="Contact DID or name"),
+    text: str = typer.Argument(..., help="English message"),
+    thread: str = typer.Option("", help="Thread id (hex) to continue"),
+    show: bool = typer.Option(False, "--show", help="Print the compiled packet"),
+) -> None:
+    """Compile English to a packet, seal it and send it."""
+    from .packet import packet_to_json
+
+    node = _node()
+    out = node.send_text(to, text, thread=bytes.fromhex(thread) if thread else None)
+    ratio = out.english_bytes / out.wire_bytes
+    typer.echo(
+        f"{out.status} {out.packet_id} {out.pkt.intent_name} "
+        f"wire={out.wire_bytes}B email={out.english_bytes}B ratio={ratio:.2f}x "
+        f"-> {out.result.detail.get('route', out.result.status)}"
+    )
+    if show:
+        _out(packet_to_json(out.pkt))
+    if out.status == "failed":
+        raise typer.Exit(2)
+
+
+@app.command()
+def inbox(
+    thread: str = typer.Option("", help="Filter by thread id prefix"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show rendered inbound messages and routing decisions."""
+    node = _node()
+    rows = node.store.inbox(thread or None)
+    if as_json:
+        _out([dict(r) for r in rows])
+        return
+    for r in rows:
+        peer = node.store.contact_by_ref(r["peer"])
+        flag = " [NEEDS APPROVAL]" if r["needs_approval"] else ""
+        typer.echo(f"── {r['packet_id'][:12]}  from {peer.name if peer else r['peer'][-8:]}"
+                   f"  thread {r['thread'][:8]}  intent={r['intent']}{flag}")  # fmt: skip
+        fb = " fallback" if r["fallback"] else ""
+        typer.echo(f"   route: {r['handled_by']} (score {r['score']:.2f}{fb}) — {r['note']}")
+        typer.echo(f"   Subject: {r['subject']}")
+        for line in r["body"].rstrip().splitlines():
+            typer.echo(f"   │ {line}")
+    pending = node.store.drafts("pending")
+    if pending and not thread:
+        typer.echo(f"\n{len(pending)} draft(s) awaiting approval — `koine drafts`")
+
+
+@app.command()
+def drafts(as_json: bool = typer.Option(False, "--json")) -> None:
+    """List agent drafts held for human approval."""
+    from .packet import packet_from_json
+    from .render import displays
+
+    node = _node()
+    rows = node.store.drafts("pending")
+    if as_json:
+        _out([dict(r) for r in rows])
+        return
+    for r in rows:
+        pkt = packet_from_json(json.loads(r["payload"]))
+        peer = node.store.contact_by_ref(r["peer"])
+        typer.echo(f"{r['id']}  to {peer.name if peer else r['peer']}  {pkt.intent_name}  "
+                   f"risk={r['risk']}  {displays(pkt)}  ({r['reason']})")  # fmt: skip
+
+
+@app.command()
+def approve(draft_id: str) -> None:
+    """Approve and send a held draft."""
+    node = _node()
+    try:
+        out = node.approve(draft_id)
+    except KeyError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"{out.status} {out.packet_id} {out.pkt.intent_name} wire={out.wire_bytes}B")
+
+
+@app.command()
+def stats(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Bytes on the wire vs the equivalent email."""
+    s = _node().stats()
+    if as_json or "median_wire_bytes" not in s:
+        _out(s)
+        return
+    typer.echo(f"packets:            {s['packets']} ({s['measured']} measured)")
+    typer.echo(f"median wire bytes:  {s['median_wire_bytes']}")
+    typer.echo(f"median email bytes: {s['median_email_bytes']}")
+    typer.echo(
+        f"email/wire ratio:   {s['ratio_email_over_wire']}x total, {s['median_ratio']}x median"
+    )
+    typer.echo(f"last packet:        {s['last_packet_breakdown']}")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    app()
