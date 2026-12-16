@@ -86,6 +86,8 @@ def test_http_rejections(live):
     a, b = live
     r = httpx.post(b.config.endpoint + "/koine/v1/inbox", content=b"\xa0garbage")
     assert r.status_code == 400
+    r = httpx.post(b.config.endpoint + "/koine/v1/inbox", content=b"\0" * (65 * 1024))
+    assert r.status_code == 413
     pkt = a.compile("FYI the report is posted.")
     wire = build_envelope(a.identity, b.identity.ed_pub, pkt).encode()
     assert HttpTransport().send(b.config.endpoint, wire).status == 202
@@ -95,6 +97,7 @@ def test_http_rejections(live):
 def test_node_to_node_latency_under_50ms(live):
     """§11: node-to-node latency excluding the LLM < 50 ms on localhost."""
     a, b = live
+    b.config.rate_burst = 1000
     t = HttpTransport()
     pkt = a.compile("FYI the report is posted.")  # LLM work done up front
     samples = []

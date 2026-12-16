@@ -198,7 +198,9 @@ def test_stats_report_ratio(pair):
     a, b, _ = pair
     a.send_text("Bob", MEETING)
     s = a.stats()
-    assert s["median_wire_bytes"] > 0 and "ratio_email_over_wire" in s
+    assert s["median_packet_bytes"] > 0
+    assert s["ratio_vs_email_wire"] > 1 and s["median_email_wire_bytes"] > s["median_packet_bytes"]
+    assert "ratio_vs_email_body" in s
     assert s["last_packet_breakdown"]["wire"] > 0
 
 
@@ -213,3 +215,41 @@ def test_negotiation_loop_is_bounded(pair):
     a.send_text("Bob", MEETING)
     for n in (a, b):
         assert n.store.auto_replies_in_thread(n.store.packets()[0]["thread"]) <= 3
+
+
+def test_store_migrates_old_schema(tmp_path):
+    import sqlite3
+
+    from koine.store import Store
+
+    db = tmp_path / "old.sqlite"
+    con = sqlite3.connect(db)
+    con.execute(  # packets table exactly as the M2 build created it
+        "CREATE TABLE packets (id TEXT PRIMARY KEY, direction TEXT NOT NULL, peer TEXT NOT NULL,"
+        " thread TEXT, reply_to TEXT, ts INTEGER, intent TEXT, status TEXT, route TEXT,"
+        " score REAL, fallback INTEGER DEFAULT 0, wire BLOB, wire_bytes INTEGER,"
+        " english_bytes INTEGER, payload TEXT, note TEXT, created_ms INTEGER)"
+    )
+    con.close()
+    Store(db).add_packet(id="x", direction="out", peer="p", email_wire_bytes=1)
+
+
+def test_rate_limit_per_contact(pair):
+    a, b, _ = pair
+    b.config.rate_burst, b.config.rate_per_min = 3, 0.0001
+    for _ in range(3):
+        b.receive(_raw(a, b, _pkt()))
+    with pytest.raises(Rejected) as e:
+        b.receive(_raw(a, b, _pkt()))
+    assert e.value.status == 429
+
+
+def test_rate_limiter_refills():
+    from koine.interpreter import RateLimiter
+
+    rl = RateLimiter(max_keys=2)
+    assert rl.allow(b"k", 60, 1, now=0.0) and not rl.allow(b"k", 60, 1, now=0.5)
+    assert rl.allow(b"k", 60, 1, now=1.6)
+    for k in (b"x", b"y", b"z"):
+        rl.allow(k, 60, 1, now=0.0)
+    assert len(rl._b) == 2

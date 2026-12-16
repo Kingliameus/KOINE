@@ -138,10 +138,9 @@ def send(
 
     node = _node()
     out = node.send_text(to, text, thread=bytes.fromhex(thread) if thread else None)
-    ratio = out.english_bytes / out.wire_bytes
     typer.echo(
-        f"{out.status} {out.packet_id} {out.pkt.intent_name} "
-        f"wire={out.wire_bytes}B email={out.english_bytes}B ratio={ratio:.2f}x "
+        f"{out.status} {out.packet_id} {out.pkt.intent_name} packet={out.wire_bytes}B "
+        f"email-on-wire={out.email_wire_bytes}B ({out.email_wire_bytes / out.wire_bytes:.2f}x) "
         f"-> {out.result.detail.get('route', out.result.status)}"
     )
     if show:
@@ -210,16 +209,16 @@ def approve(draft_id: str) -> None:
 def stats(as_json: bool = typer.Option(False, "--json")) -> None:
     """Bytes on the wire vs the equivalent email."""
     s = _node().stats()
-    if as_json or "median_wire_bytes" not in s:
+    if as_json or "median_packet_bytes" not in s:
         _out(s)
         return
-    typer.echo(f"packets:            {s['packets']} ({s['measured']} measured)")
-    typer.echo(f"median wire bytes:  {s['median_wire_bytes']}")
-    typer.echo(f"median email bytes: {s['median_email_bytes']}")
-    typer.echo(
-        f"email/wire ratio:   {s['ratio_email_over_wire']}x total, {s['median_ratio']}x median"
-    )
-    typer.echo(f"last packet:        {s['last_packet_breakdown']}")
+    typer.echo(f"packets:               {s['packets']} ({s['measured']} measured)")
+    typer.echo(f"median packet bytes:   {s['median_packet_bytes']}")
+    typer.echo(f"median email on wire:  {s['median_email_wire_bytes']}  (headers + MIME + DKIM)")
+    typer.echo(f"median email body:     {s['median_email_body_bytes']}")
+    typer.echo(f"ratio vs email wire:   {s['ratio_vs_email_wire']}x  (median, gate-1 baseline)")
+    typer.echo(f"ratio vs email body:   {s['ratio_vs_email_body']}x  (median)")
+    typer.echo(f"last packet:           {s['last_packet_breakdown']}")
 
 
 if __name__ == "__main__":  # pragma: no cover

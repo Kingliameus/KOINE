@@ -45,6 +45,16 @@ def _split(text: str) -> tuple[str, str]:
     return "", text.strip() + "\n"
 
 
+def subject_for(pkt: SemanticPacket) -> str:
+    subject = INTENT_SUBJECT.get(pkt.intent_name, pkt.intent_name)
+    topic = pkt.slots.get("topic")
+    return f"{subject}: {topic.display()}" if topic is not None else subject
+
+
+def split_email(text: str) -> tuple[str, str]:
+    return _split(text)
+
+
 def template_render(pkt: SemanticPacket, sender: str, recipient: str) -> str:
     d = displays(pkt)
     subject = INTENT_SUBJECT.get(pkt.intent_name, pkt.intent_name)

@@ -6,9 +6,9 @@ recipient's node verifies, routes and renders it. Spec: v0.2 handoff. Build stat
 
 ```bash
 uv sync
-uv run pytest                    # 107 tests, no network or API key needed
+uv run pytest                    # no network or API key needed
 ./examples/two_nodes.sh          # two daemons: meeting request → scheduler → auto-counter
-uv run python scripts/killgate.py   # kill-gate numbers over tests/corpus
+uv run python scripts/killgate.py   # kill gate over tests/corpus (exit 0 = pass)
 ```
 
 ## CLI
@@ -39,4 +39,6 @@ koine stats
 Env: `KOINE_HOME`, `KOINE_LLM` (`mock`), `KOINE_EMBEDDER` (`auto|nomic|hash|…-binary`).
 Canonical encoder: `uv sync --extra nomic` then `KOINE_EMBEDDER=nomic`.
 
-See `REPORT.md` for kill-gate results and spec deviations.
+Size claims: a packet is **~2.4× smaller than the equivalent authenticated email on the wire**
+(headers + MIME + DKIM), but **larger than the bare email body**. See `REPORT.md` for the
+kill gate, the baseline and spec deviations.

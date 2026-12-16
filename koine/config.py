@@ -45,6 +45,10 @@ class NodeConfig:
     postage_bits: int = 12  # minted on outbound packets
     min_postage_unknown: int = 12  # required from senders not in contacts
     ts_window_ms: int = 10 * 60 * 1000
+    rate_per_min: float = 120  # per known contact
+    rate_burst: int = 30
+    rate_per_min_unknown: float = 10  # per unknown sender key
+    rate_burst_unknown: int = 5
     route_threshold: float = 0.55
     extra: dict = field(default_factory=dict)
 
@@ -58,4 +62,6 @@ class NodeConfig:
 
     @classmethod
     def load(cls, home: Path) -> NodeConfig:
-        return cls(**json.loads((home / CONFIG).read_text()))
+        data = json.loads((home / CONFIG).read_text())
+        known = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in data.items() if k in known})

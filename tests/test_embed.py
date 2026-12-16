@@ -67,3 +67,33 @@ def test_space_identity():
 def test_default_emb_id_env(monkeypatch):
     monkeypatch.setenv("KOINE_EMBEDDER", "hash-binary")
     assert default_emb_id() == 901
+
+
+def test_nomic_embedder_code_path(monkeypatch):
+    """Canonical encoder without downloading: fake sentence-transformers module."""
+    import sys
+    import types
+
+    from koine.embed import NomicEmbedder
+
+    calls = {}
+
+    class FakeST:
+        def __init__(self, name, revision=None, trust_remote_code=False, cache_folder=None):
+            calls.update(name=name, revision=revision, trust=trust_remote_code)
+
+        def encode(self, texts, convert_to_numpy=True):
+            calls["texts"] = texts
+            rng = np.random.default_rng(len(texts))
+            return rng.normal(size=(len(texts), 768)).astype(np.float32)
+
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST)
+    )
+    spec = registry()[1]
+    out = NomicEmbedder(spec).embed(["schedule|meet {when}|when"])
+    assert out.shape == (1, 256) and abs(np.linalg.norm(out[0]) - 1) < 1e-5
+    assert calls["name"] == "nomic-ai/nomic-embed-text-v1.5"
+    assert calls["revision"] == spec["revision"] and calls["trust"] is True
+    assert calls["texts"] == ["classification: schedule|meet {when}|when"]
+    assert len(quantize(out[0], "int8")) == 256

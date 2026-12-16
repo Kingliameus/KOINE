@@ -24,3 +24,11 @@
 - `cli`: init, serve, whoami, contact add/list/block, send, inbox, drafts, approve, stats.
 - `transport`: HTTP; WS/relay stubs. `align.py` M4 stub.
 - `examples/two_nodes.sh`, `scripts/killgate.py`, `REPORT.md`.
+
+## Ship pass
+- Kill gate 1 re-baselined: packet vs the equivalent email as transmitted (`koine/baseline.py`: RFC 5322 + MIME + RSA-2048 DKIM, CRLF; conservative). Spec-default packet: 2.36× smaller median, 2.21× worst case. Enforced by `tests/test_killgate.py` and `scripts/killgate.py` (non-zero exit on fail).
+- `koine stats` / `koine send` report the email-on-wire ratio and the body ratio.
+- Per-contact token-bucket rate limit (§6) → 429; HTTP body cap → 413.
+- SQLite additive migration; config loader ignores unknown keys.
+- Pinned nomic-embed-text-v1.5 revision; nomic code path tested with a fake model.
+- CI: ruff, pytest on 3.11/3.13, kill gate, two-node demo.

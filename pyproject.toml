@@ -26,7 +26,7 @@ anthropic = ["anthropic>=0.40"]
 koine = "koine.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "dkimpy>=1.1", "cryptography>=42"]
 
 [build-system]
 requires = ["hatchling"]

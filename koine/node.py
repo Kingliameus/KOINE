@@ -20,6 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from . import PROTOCOL_VERSION, __version__
+from .baseline import email_wire_bytes
 from .compiler import CompileContext, compile_message
 from .config import AVAILABILITY, DB, KEYFILE, NodeConfig
 from .crypto import build_envelope, open_envelope
@@ -28,9 +29,10 @@ from .handlers import Availability, default_handlers
 from .handlers.base import Draft
 from .handlers.scheduler import first_when
 from .identity import Identity, PublicIdentity
-from .interpreter import DecodedPacket, Rejected, interpret
+from .interpreter import DecodedPacket, RateLimiter, Rejected, interpret
 from .llm.base import LLMProvider, get_provider
 from .packet import (
+    MAX_WIRE,
     Envelope,
     Intent,
     SemanticPacket,
@@ -39,7 +41,7 @@ from .packet import (
     packet_to_json,
     size_report,
 )
-from .render import render_packet, template_render
+from .render import render_packet, split_email, subject_for, template_render
 from .router import Router
 from .store import Contact, Store
 from .transport import HttpTransport, SendResult, Transport
@@ -53,6 +55,7 @@ class SendOutcome:
     status: str
     wire_bytes: int
     english_bytes: int
+    email_wire_bytes: int
     result: SendResult
     pkt: SemanticPacket
 
@@ -71,6 +74,7 @@ class Node:
         self.space = get_space(self.config.emb_id)
         self.provider = provider or get_provider(self.config.llm)
         self.transport = transport or HttpTransport()
+        self.rate = RateLimiter()
         self.handlers = {h.name: h for h in default_handlers()}
         self.router = Router(self.space, list(self.handlers.values()), self.config.route_threshold)
 
@@ -131,24 +135,26 @@ class Node:
     def send_text(self, to: str, text: str, thread: bytes | None = None) -> SendOutcome:
         c = self.contact(to)
         pkt = self.compile(text, thread=thread, auth=0)
-        return self.send_packet(c, pkt, status="sent", english_bytes=len(text.encode()))
+        return self.send_packet(c, pkt, status="sent", english=(subject_for(pkt), text))
 
     def send_packet(self, c: Contact, pkt: SemanticPacket, status: str,
-                    english_bytes: int | None = None) -> SendOutcome:  # fmt: skip
+                    english: tuple[str, str] | None = None) -> SendOutcome:  # fmt: skip
+        """`english` = (subject, body) of the equivalent email; template-rendered if None."""
         if pkt.emb is None:
             pkt.emb, pkt.emb_id = self.space.encode(pkt.embed_input()), self.space.emb_id
         env = build_envelope(self.identity, c.ed_pub, pkt, postage_bits=self.config.postage_bits)
         wire = env.encode()
         pid = packet_id(wire).hex()
-        if english_bytes is None:
-            english_bytes = len(template_render(pkt, self.config.name, c.name).encode())
+        subject, body = english or split_email(template_render(pkt, self.config.name, c.name))
+        english_bytes = len(body.encode())
+        ewire = email_wire_bytes(subject, body, self.config.name, c.name)
         res = self.transport.send(c.endpoint, wire)
         final = status if res.ok else "failed"
         self.store.add_packet(
             id=pid, direction="out", peer=c.did, thread=pkt.thread.hex(),
             reply_to=pkt.reply_to.hex() if pkt.reply_to else None, ts=env.ts,
             intent=pkt.intent_name, status=final, wire=wire, wire_bytes=len(wire),
-            english_bytes=english_bytes, payload=_json(packet_to_json(pkt)),
+            english_bytes=english_bytes, email_wire_bytes=ewire, payload=_json(packet_to_json(pkt)),
         )  # fmt: skip
         log.info("out %s -> %s %s %dB %s", pid[:8], c.name, pkt.intent_name, len(wire), final)
         if res.ok and pkt.intent == Intent.accept:
@@ -160,7 +166,7 @@ class Node:
                     timedelta(seconds=dur or 60 * self.availability().default_duration_min),
                     f"Koine: {c.name}",
                 )
-        return SendOutcome(pid, final, len(wire), english_bytes, res, pkt)
+        return SendOutcome(pid, final, len(wire), english_bytes, ewire, res, pkt)
 
     # --- inbound ---------------------------------------------------------
     def receive(self, wire: bytes) -> dict[str, Any]:
@@ -218,7 +224,9 @@ class Node:
             needs_approval=int(gate != "pass" or "risk gate" in (row["note"] or "")),
         )  # fmt: skip
         self.store.update_packet(pid, status="handled" if d.gate == "pass" else "quarantined-held",
-                                 english_bytes=len(r.text.encode()))  # fmt: skip
+                                 english_bytes=len(r.body.encode()),
+                                 email_wire_bytes=email_wire_bytes(r.subject, r.body, d.sender_name,
+                                                                   self.config.name))  # fmt: skip
 
     def _apply_policy(self, c: Contact, draft: Draft, in_reply_to: str) -> str:
         a = self.config.autonomy
@@ -251,20 +259,26 @@ class Node:
 
     # --- reporting -------------------------------------------------------
     def stats(self) -> dict[str, Any]:
-        rows = [r for r in self.store.packets() if r["wire_bytes"] and r["english_bytes"]]
+        """Packet bytes vs the equivalent email: as transmitted (gate-1 baseline) and body only."""
+        rows = [r for r in self.store.packets() if r["wire_bytes"] and r["email_wire_bytes"]]
         out: dict[str, Any] = {"packets": len(self.store.packets()), "measured": len(rows)}
         if rows:
+            med = statistics.median
             wires = [r["wire_bytes"] for r in rows]
-            eng = [r["english_bytes"] for r in rows]
+            ewire = [r["email_wire_bytes"] for r in rows]
+            body = [r["english_bytes"] for r in rows]
             out |= {
-                "median_wire_bytes": statistics.median(wires),
-                "median_email_bytes": statistics.median(eng),
-                "total_wire_bytes": sum(wires),
-                "total_email_bytes": sum(eng),
-                "ratio_email_over_wire": round(sum(eng) / sum(wires), 3),
-                "median_ratio": round(
-                    statistics.median(e / w for e, w in zip(eng, wires, strict=True)), 3
+                "median_packet_bytes": med(wires),
+                "median_email_wire_bytes": med(ewire),
+                "median_email_body_bytes": med(body),
+                "ratio_vs_email_wire": round(
+                    med(e / w for e, w in zip(ewire, wires, strict=True)), 3
                 ),
+                "ratio_vs_email_body": round(
+                    med(e / w for e, w in zip(body, wires, strict=True)), 3
+                ),
+                "total_packet_bytes": sum(wires),
+                "total_email_wire_bytes": sum(ewire),
             }
             last = rows[-1]
             env = Envelope.decode(last["wire"])
@@ -291,7 +305,14 @@ def create_app(node: Node) -> FastAPI:
 
     @app.post("/koine/v1/inbox")
     async def inbox(request: Request, bg: BackgroundTasks) -> JSONResponse:
-        wire = await request.body()
+        if int(request.headers.get("content-length") or 0) > MAX_WIRE:
+            return JSONResponse({"error": "envelope too large"}, status_code=413)
+        buf = bytearray()
+        async for chunk in request.stream():
+            buf += chunk
+            if len(buf) > MAX_WIRE:
+                return JSONResponse({"error": "envelope too large"}, status_code=413)
+        wire = bytes(buf)
         try:
             res = await run_in_threadpool(node.receive, wire)
         except Rejected as e:

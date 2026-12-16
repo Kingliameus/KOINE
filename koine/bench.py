@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import html
 import os
 import statistics
 import tomllib
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from email.message import EmailMessage
-from email.utils import format_datetime, make_msgid
 from pathlib import Path
 from typing import Any
 
+from .baseline import email_wire_bytes
 from .compiler import CompileContext, compile_message
 from .crypto import build_envelope, open_envelope
 from .embed import get_space
@@ -40,20 +38,6 @@ def value_key(slot: Any) -> tuple:
     if isinstance(slot, dict):
         slot = SlotAdapter.validate_python(slot)
     return tuple(sorted(slot.model_dump().items()))
-
-
-def mime_bytes(subject: str, body: str, sender: str, to: str, when: datetime) -> int:
-    """Conservative RFC 5322 size: text + HTML alternative, minimal headers, no DKIM/Received."""
-    m = EmailMessage()
-    m["From"] = f"{sender} <{sender.lower()}@example.com>"
-    m["To"] = f"{to} <{to.lower()}@example.com>"
-    m["Subject"] = subject
-    m["Date"] = format_datetime(when)
-    m["Message-ID"] = make_msgid(domain="example.com")
-    m.set_content(body)
-    paras = "".join(f"<p>{html.escape(p)}</p>" for p in body.split("\n\n"))
-    m.add_alternative(f"<html><body>{paras}</body></html>", subtype="html")
-    return len(m.as_bytes())
 
 
 def compact_estimate(pkt: Any) -> int:
@@ -89,7 +73,8 @@ class Row:
     slots_bytes: int
     original_bytes: int
     rendered_bytes: int
-    mime_bytes: int
+    mime_bytes: int  # MIME only (no DKIM)
+    email_wire: int  # gate-1 baseline: MIME + DKIM, CRLF
 
 
 def run(path: Path, provider: LLMProvider | None = None) -> list[Row]:
@@ -140,7 +125,8 @@ def run(path: Path, provider: LLMProvider | None = None) -> list[Row]:
                 slots_bytes=sz["slots"],
                 original_bytes=len(text.encode()),
                 rendered_bytes=len(r.text.encode()),
-                mime_bytes=mime_bytes(r.subject, r.body, "Will", "Bob", corpus.ref_time),
+                mime_bytes=email_wire_bytes(r.subject, r.body, "Will", "Bob", dkim=False),
+                email_wire=email_wire_bytes(r.subject, r.body, "Will", "Bob"),
             )
         )
     return rows
@@ -162,6 +148,11 @@ def summary(rows: list[Row]) -> dict[str, Any]:
         "median_original": med(r.original_bytes for r in rows),
         "median_rendered": med(r.rendered_bytes for r in rows),
         "median_mime": med(r.mime_bytes for r in rows),
+        "median_email_wire": med(r.email_wire for r in rows),
+        "gate1_median_ratio": med(r.email_wire / r.wire_dense_int8 for r in rows),
+        "gate1_min_ratio": min(r.email_wire / r.wire_dense_int8 for r in rows),
+        "median_ratio_email_wire_binary": med(r.email_wire / r.wire_binary for r in rows),
+        "median_ratio_email_wire_no_emb": med(r.email_wire / r.wire_no_emb for r in rows),
         "median_wire_dense_int8": med(r.wire_dense_int8 for r in rows),
         "median_wire_no_emb": med(r.wire_no_emb for r in rows),
         "max_wire_dense_int8": max(r.wire_dense_int8 for r in rows),

@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS contacts (
 CREATE TABLE IF NOT EXISTS packets (
   id TEXT PRIMARY KEY, direction TEXT NOT NULL, peer TEXT NOT NULL, thread TEXT, reply_to TEXT,
   ts INTEGER, intent TEXT, status TEXT, route TEXT, score REAL, fallback INTEGER DEFAULT 0,
-  wire BLOB, wire_bytes INTEGER, english_bytes INTEGER, payload TEXT, note TEXT, created_ms INTEGER
+  wire BLOB, wire_bytes INTEGER, english_bytes INTEGER, email_wire_bytes INTEGER, payload TEXT,
+  note TEXT, created_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS packets_thread ON packets(thread);
 CREATE TABLE IF NOT EXISTS threads (
@@ -67,6 +68,13 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA busy_timeout=5000")
             self._db.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Additive column migrations for stores created by earlier builds."""
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(packets)")}
+        if "email_wire_bytes" not in cols:
+            self._db.execute("ALTER TABLE packets ADD COLUMN email_wire_bytes INTEGER")
 
     def _x(self, sql: str, args: tuple = ()) -> None:
         with self._lock:
