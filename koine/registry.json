@@ -1,0 +1,37 @@
+{
+  "_doc": "emb_id -> embedding space spec. Receivers reject or fall back on unknown ids. ids < 900 are canonical Koine-E; 900+ are dev/test spaces.",
+  "1": {
+    "name": "koine-e/nomic-v1.5/256/int8",
+    "family": "nomic",
+    "model": "nomic-ai/nomic-embed-text-v1.5",
+    "revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+    "prefix": "classification: ",
+    "dims": 256,
+    "quant": "int8"
+  },
+  "2": {
+    "name": "koine-e/nomic-v1.5/256/binary",
+    "family": "nomic",
+    "model": "nomic-ai/nomic-embed-text-v1.5",
+    "revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+    "prefix": "classification: ",
+    "dims": 256,
+    "quant": "binary"
+  },
+  "900": {
+    "name": "koine-hash-v1/256/int8",
+    "family": "hash",
+    "model": "koine-hash-v1",
+    "revision": "1",
+    "dims": 256,
+    "quant": "int8"
+  },
+  "901": {
+    "name": "koine-hash-v1/256/binary",
+    "family": "hash",
+    "model": "koine-hash-v1",
+    "revision": "1",
+    "dims": 256,
+    "quant": "binary"
+  }
+}

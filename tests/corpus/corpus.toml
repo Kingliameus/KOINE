@@ -1,0 +1,603 @@
+# Koine M1 fidelity corpus: realistic business emails with hand-annotated hard facts.
+# Relative dates resolve against ref_time (a Wednesday) in default_tz.
+# `expect` lists slot VALUES (names are free); `intent` is the expected intent.
+
+ref_time = "2026-12-16T10:00:00-06:00"
+default_tz = "America/Chicago"
+
+[[message]]
+id = "sched-01"
+intent = "schedule"
+text = """
+Hi Bob,
+
+Can we meet Tuesday 3pm CT about the TAI data license? Budget $40k.
+
+Best,
+Will
+"""
+expect = [
+  { t = "datetime", value = "2026-12-22T15:00:00-06:00", tz = "America/Chicago" },
+  { t = "text", value = "the TAI data license" },
+  { t = "money", amount = "40000", ccy = "USD" },
+]
+
+[[message]]
+id = "sched-02"
+intent = "schedule"
+text = """
+Hi Priya,
+
+I hope you had a good weekend. Following our conversation at the conference, I'd love to set up a 45-minute call to walk through the integration roadmap. Would Thursday at 10:30am ET work for your team? If not, I'm also free Friday afternoon.
+
+I'll send a Zoom link once we lock in a time.
+
+Thanks,
+Marcus
+"""
+expect = [
+  { t = "duration", seconds = 2700 },
+  { t = "datetime", value = "2026-12-17T10:30:00-05:00", tz = "America/New_York" },
+  { t = "datetime", value = "2026-12-18" },
+]
+
+[[message]]
+id = "sched-03"
+intent = "counter"
+text = """
+Hi Will,
+
+Thanks for the note. Tuesday at 3pm doesn't work on my end, since I'm in a board meeting until 4. How about Wednesday at 11am CT instead? We can do 30 minutes over Teams.
+
+Best,
+Bob
+"""
+expect = [
+  { t = "datetime", value = "2026-12-22T15:00:00-06:00", tz = "America/Chicago" },
+  { t = "datetime", value = "2026-12-23T11:00:00-06:00", tz = "America/Chicago" },
+  { t = "duration", seconds = 1800 },
+  { t = "place", name = "Teams" },
+]
+
+[[message]]
+id = "sched-04"
+intent = "accept"
+text = """
+Hi Bob,
+
+Wednesday at 11am CT works for me. I'll send a calendar invite for 30 minutes and dial in via Teams.
+
+Talk then,
+Will
+"""
+expect = [
+  { t = "datetime", value = "2026-12-23T11:00:00-06:00", tz = "America/Chicago" },
+  { t = "duration", seconds = 1800 },
+  { t = "place", name = "Teams" },
+]
+
+[[message]]
+id = "sched-05"
+intent = "inform"
+text = """
+Hello team,
+
+Reminder that the quarterly business review is on January 8 at 9:00 AM PT in Conference Room 4B. Please plan for 2 hours. The agenda and deck are at https://acme.example.com/qbr-q4.
+
+Regards,
+Dana Whitfield, Chief of Staff
+"""
+expect = [
+  { t = "datetime", value = "2027-01-08T09:00:00-08:00", tz = "America/Los_Angeles" },
+  { t = "place", name = "Conference Room 4B" },
+  { t = "duration", seconds = 7200 },
+  { t = "ref", value = "https://acme.example.com/qbr-q4" },
+]
+
+[[message]]
+id = "pay-01"
+intent = "pay_request"
+text = """
+Hi Accounts Payable,
+
+Please find attached invoice INV-2291 for the November data feed services, totaling $12,450.00. Payment is due within 30 days (by January 15, 2027). Wire instructions are on page 2 of the invoice.
+
+Let me know if you need a W-9.
+
+Thank you,
+Rachel Kim
+Billing, Northwind Analytics
+"""
+expect = [
+  { t = "ref", value = "INV-2291" },
+  { t = "money", amount = "12450.00", ccy = "USD" },
+  { t = "duration", seconds = 2592000 },
+  { t = "datetime", value = "2027-01-15" },
+]
+
+[[message]]
+id = "pay-02"
+intent = "pay_confirm"
+text = """
+Hi Rachel,
+
+Confirming that we sent a wire for $12,450.00 today against INV-2291. The Fed reference number is 20261216MMQFMP0A001234. Please let us know once it lands.
+
+Best,
+Tom
+"""
+expect = [
+  { t = "money", amount = "12450.00", ccy = "USD" },
+  { t = "datetime", value = "2026-12-16" },
+  { t = "ref", value = "INV-2291" },
+  { t = "ref", value = "20261216MMQFMP0A001234" },
+]
+
+[[message]]
+id = "pay-03"
+intent = "pay_request"
+text = """
+Hi Jordan,
+
+Our records show invoice INV-1987 for $8,200 is now 15 days past due. Could you check on the status and let us know when we can expect payment? If it has already been sent, please disregard this note.
+
+Thanks,
+Accounts Receivable
+Helios Freight
+"""
+expect = [
+  { t = "ref", value = "INV-1987" },
+  { t = "money", amount = "8200", ccy = "USD" },
+  { t = "duration", seconds = 1296000 },
+]
+
+[[message]]
+id = "prop-01"
+intent = "propose"
+text = """
+Hi Elena,
+
+Following up on our call, here is our proposal for the pilot: 500 seats of the analytics platform at $38 per seat per month, a 12-month term, and a 15% discount if you sign by December 31. Onboarding would take roughly 3 weeks.
+
+Happy to walk through any of it.
+
+Best,
+Sam
+"""
+expect = [
+  { t = "qty", value = "500", unit = "seats" },
+  { t = "money", amount = "38", ccy = "USD" },
+  { t = "qty", value = "12", unit = "months" },
+  { t = "qty", value = "15", unit = "%" },
+  { t = "datetime", value = "2026-12-31" },
+  { t = "duration", seconds = 1814400 },
+]
+
+[[message]]
+id = "prop-02"
+intent = "counter"
+text = """
+Hi Sam,
+
+Thanks for the proposal. The 12-month term works, but $38 per seat is above our budget. We could do $32 per seat for 450 seats, with the 15% discount applied on top. If that works on your side, we can sign this week.
+
+Regards,
+Elena Petrova
+VP Procurement
+"""
+expect = [
+  { t = "qty", value = "12", unit = "months" },
+  { t = "money", amount = "38", ccy = "USD" },
+  { t = "money", amount = "32", ccy = "USD" },
+  { t = "qty", value = "450", unit = "seats" },
+  { t = "qty", value = "15", unit = "%" },
+]
+
+[[message]]
+id = "accept-01"
+intent = "accept"
+text = """
+Hi Elena,
+
+We can accept $32 per seat for 450 seats on a 12-month term with the 15% discount. I'll have the order form (OF-5512) over to you by Friday for signature.
+
+Best,
+Sam
+"""
+expect = [
+  { t = "money", amount = "32", ccy = "USD" },
+  { t = "qty", value = "450", unit = "seats" },
+  { t = "qty", value = "12", unit = "months" },
+  { t = "qty", value = "15", unit = "%" },
+  { t = "ref", value = "OF-5512" },
+  { t = "datetime", value = "2026-12-18" },
+]
+
+[[message]]
+id = "decline-01"
+intent = "decline"
+text = """
+Hi Marcus,
+
+Thank you for thinking of us for the speaking slot at the March 12 summit. Unfortunately our team is fully committed through the end of Q1, so we'll have to pass this time. Please keep us in mind for the fall event.
+
+All the best,
+Ingrid
+"""
+expect = [
+  { t = "datetime", value = "2027-03-12" },
+]
+
+[[message]]
+id = "intro-01"
+intent = "intro"
+text = """
+Hi Will,
+
+I'd like to introduce you to Sarah Chen (CFO at Meridian Labs). Sarah is evaluating alternative data vendors for their quant desk and I thought the TAI dataset could be a fit. Sarah, Will runs partnerships at Apeiron Group. I'll let you two take it from here.
+
+Cheers,
+Nick
+"""
+expect = [
+  { t = "entity", name = "Sarah Chen", role = "CFO at Meridian Labs" },
+]
+
+[[message]]
+id = "q-01"
+intent = "question"
+text = """
+Hi Tom,
+
+Quick question on the data license: does the $40,000 annual fee include historical backfill to 2015, or is that priced separately? Also, is there a limit on the number of named users?
+
+Thanks,
+Priya
+"""
+expect = [
+  { t = "money", amount = "40000", ccy = "USD" },
+]
+
+[[message]]
+id = "req-01"
+intent = "request"
+text = """
+Hi Dana,
+
+Could you send over the signed NDA and the latest SOC 2 report before our diligence call on Monday at 2pm CT? Our security team needs at least 2 business days to review.
+
+Thanks,
+Jordan
+"""
+expect = [
+  { t = "datetime", value = "2026-12-21T14:00:00-06:00", tz = "America/Chicago" },
+  { t = "qty", value = "2", unit = "business days" },
+]
+
+[[message]]
+id = "follow-01"
+intent = "follow_up"
+text = """
+Hi Elena,
+
+Just following up on the order form OF-5512 I sent last week. Do you have an update on timing for signature? We'd like to get onboarding started before January 4.
+
+Thanks,
+Sam
+"""
+expect = [
+  { t = "ref", value = "OF-5512" },
+  { t = "datetime", value = "2027-01-04" },
+]
+
+[[message]]
+id = "ack-01"
+intent = "ack"
+text = """
+Hi Rachel,
+
+Received, thanks. We've forwarded INV-2291 to our AP team for processing.
+
+Best,
+Tom
+"""
+expect = [
+  { t = "ref", value = "INV-2291" },
+]
+
+[[message]]
+id = "inform-01"
+intent = "inform"
+text = """
+Hi Jordan,
+
+Your order PO-88123 shipped today via FedEx Freight. It's 12 pallets, total weight 4,800 kg, and the tracking number is 7781 2299 4410. Estimated delivery is Monday, December 21 before noon.
+
+Best regards,
+Helios Freight Dispatch
+"""
+expect = [
+  { t = "ref", value = "PO-88123" },
+  { t = "datetime", value = "2026-12-16" },
+  { t = "qty", value = "12", unit = "pallets" },
+  { t = "qty", value = "4800", unit = "kg" },
+  { t = "ref", value = "7781 2299 4410" },
+  { t = "datetime", value = "2026-12-21" },
+]
+
+[[message]]
+id = "inform-02"
+intent = "inform"
+text = """
+Hello,
+
+Effective February 1, our standard API rate will increase from $0.004 to $0.005 per call. Existing contracts are honored until renewal. Questions can go to billing@northwind.example.
+
+Regards,
+Northwind Analytics
+"""
+expect = [
+  { t = "datetime", value = "2027-02-01" },
+  { t = "money", amount = "0.004", ccy = "USD" },
+  { t = "money", amount = "0.005", ccy = "USD" },
+  { t = "ref", value = "billing@northwind.example" },
+]
+
+[[message]]
+id = "sched-06"
+intent = "counter"
+text = """
+Hi Priya,
+
+Something came up and I need to move our Thursday 10:30am ET call. Could we do Friday at 1pm ET instead, same 45 minutes? Apologies for the shuffle.
+Marcus
+"""
+expect = [
+  { t = "datetime", value = "2026-12-17T10:30:00-05:00", tz = "America/New_York" },
+  { t = "datetime", value = "2026-12-18T13:00:00-05:00", tz = "America/New_York" },
+  { t = "duration", seconds = 2700 },
+]
+
+[[message]]
+id = "pay-04"
+intent = "pay_request"
+text = """
+Hi Ops team,
+
+Please process payment of EUR 18,750 for 250 hours of consulting under SOW-2026-04, invoice INV-3310. Our bank details have not changed. Payment terms are net 30.
+
+Danke, Lukas
+"""
+expect = [
+  { t = "money", amount = "18750", ccy = "EUR" },
+  { t = "duration", seconds = 900000 },
+  { t = "ref", value = "SOW-2026-04" },
+  { t = "ref", value = "INV-3310" },
+]
+
+[[message]]
+id = "q-02"
+intent = "question"
+text = """
+Hi Sam,
+
+Before we sign, can you confirm whether the 450 seats can be reassigned between users, and what the uptime SLA is? Our IT lead, Mei Tanaka, asked about 99.9% availability.
+
+Thanks,
+Elena
+"""
+expect = [
+  { t = "qty", value = "450", unit = "seats" },
+  { t = "entity", name = "Mei Tanaka", role = "IT lead" },
+  { t = "qty", value = "99.9", unit = "%" },
+]
+
+[[message]]
+id = "inform-03"
+intent = "inform"
+text = """
+Hi all,
+
+Heads up: the market data gateway will be down for scheduled maintenance on Saturday, December 19 at 22:00 UTC for up to 4 hours. No action is needed on your side.
+
+Ops
+"""
+expect = [
+  { t = "datetime", value = "2026-12-19T22:00:00+00:00", tz = "UTC" },
+  { t = "duration", seconds = 14400 },
+]
+
+[[message]]
+id = "sched-07"
+intent = "schedule"
+text = """
+Hi Will,
+
+Great meeting you at the summit. I'd love to continue the conversation over lunch. Are you free Thursday, January 14 at 12:30pm? I'm thinking the Ritz-Carlton on Pearson Street, or we can meet at our Chicago office. I'll bring Daniel Ortiz, our head of research.
+
+Best,
+Hannah
+"""
+expect = [
+  { t = "datetime", value = "2027-01-14T12:30:00-06:00", tz = "America/Chicago" },
+  { t = "place", name = "our Chicago office" },
+  { t = "entity", name = "Daniel Ortiz", role = "head of research" },
+]
+
+[[message]]
+id = "legal-01"
+intent = "request"
+text = """
+Hi Dana,
+
+Attached is the redlined MSA. The main changes: liability cap reduced to $2 million, notice period extended to 60 days, and governing law changed to Delaware. We'd like to finalize by January 22 so the SOW can start February 1. Please review and send comments.
+
+Regards,
+Michael Brandt
+Associate General Counsel
+"""
+expect = [
+  { t = "money", amount = "2000000", ccy = "USD" },
+  { t = "duration", seconds = 5184000 },
+  { t = "datetime", value = "2027-01-22" },
+  { t = "datetime", value = "2027-02-01" },
+]
+
+[[message]]
+id = "pay-05"
+intent = "request"
+text = """
+Hi Support,
+
+We were double-charged on order #A-77120: two charges of $1,249.99 on December 14. Please refund one of them to the original card.
+
+Thanks,
+Grace Liu
+"""
+expect = [
+  { t = "ref", value = "#A-77120" },
+  { t = "money", amount = "1249.99", ccy = "USD" },
+  { t = "datetime", value = "2026-12-14" },
+]
+
+[[message]]
+id = "hr-01"
+intent = "propose"
+text = """
+Hi Alex,
+
+We're pleased to offer you the Senior Data Engineer role at a base salary of $185,000 plus a 10% target bonus and 5,000 RSUs vesting over 4 years. Your start date would be January 19. Please reply by December 23 to accept.
+
+Warmly,
+Jamie Park
+Head of Talent
+"""
+expect = [
+  { t = "money", amount = "185000", ccy = "USD" },
+  { t = "qty", value = "10", unit = "%" },
+  { t = "qty", value = "5000", unit = "RSUs" },
+  { t = "qty", value = "4", unit = "years" },
+  { t = "datetime", value = "2027-01-19" },
+  { t = "datetime", value = "2026-12-23" },
+]
+
+[[message]]
+id = "inform-04"
+intent = "inform"
+text = """
+Team,
+
+Q4 revenue closed at $4.2M, up 18% year over year. Net retention was 112%, and we added 37 new enterprise customers. Full board deck at https://drive.example.com/board-q4. Next board meeting is March 3 at 9am ET.
+
+Thanks,
+Will
+"""
+expect = [
+  { t = "money", amount = "4200000", ccy = "USD" },
+  { t = "qty", value = "18", unit = "%" },
+  { t = "qty", value = "112", unit = "%" },
+  { t = "ref", value = "https://drive.example.com/board-q4" },
+  { t = "datetime", value = "2027-03-03T09:00:00-05:00", tz = "America/New_York" },
+]
+
+[[message]]
+id = "q-03"
+intent = "schedule"
+text = """
+Hi Bob,
+
+Do you have 30 minutes next week to go over the Q1 data delivery schedule? Tuesday or Wednesday afternoon would be ideal.
+
+Thanks,
+Alice
+"""
+expect = [
+  { t = "duration", seconds = 1800 },
+  { t = "datetime", value = "2026-12-22" },
+  { t = "datetime", value = "2026-12-23" },
+]
+
+[[message]]
+id = "counter-03"
+intent = "counter"
+text = """
+Hi Lukas,
+
+We reviewed SOW-2026-04. The 250 hours look right, but the blended rate of EUR 75 per hour is higher than we budgeted. Would you consider EUR 68 per hour if we commit to a 6-month extension?
+
+Best,
+Ops
+"""
+expect = [
+  { t = "ref", value = "SOW-2026-04" },
+  { t = "duration", seconds = 900000 },
+  { t = "money", amount = "75", ccy = "EUR" },
+  { t = "money", amount = "68", ccy = "EUR" },
+  { t = "qty", value = "6", unit = "months" },
+]
+
+[[message]]
+id = "ack-02"
+intent = "ack"
+text = """
+Hi Grace,
+
+Got it. We've opened ticket #SR-44821 for the duplicate charge and you should see the refund of $1,249.99 within 5 business days.
+
+Best,
+Support Team
+"""
+expect = [
+  { t = "ref", value = "#SR-44821" },
+  { t = "money", amount = "1249.99", ccy = "USD" },
+  { t = "qty", value = "5", unit = "business days" },
+]
+
+[[message]]
+id = "sched-08"
+intent = "schedule"
+text = """
+Hello Dr. Okafor,
+
+My name is Lena Vogel and I lead partnerships at Brightline Data. We're building a climate risk dataset and would value 20 minutes of your time to get your perspective on flood modeling. Would any time the week of January 11 work?
+
+Kind regards,
+Lena Vogel
+"""
+expect = [
+  { t = "duration", seconds = 1200 },
+  { t = "datetime", value = "2027-01-11" },
+]
+
+[[message]]
+id = "inform-05"
+intent = "inform"
+text = """
+FYI: the data license renewal (contract C-2024-118) auto-renews on February 28 at $42,000 unless we give notice 30 days prior.
+"""
+expect = [
+  { t = "ref", value = "C-2024-118" },
+  { t = "datetime", value = "2027-02-28" },
+  { t = "money", amount = "42000", ccy = "USD" },
+  { t = "duration", seconds = 2592000 },
+]
+
+[[message]]
+id = "prop-03"
+intent = "propose"
+text = """
+Dear Mr. Hughes,
+
+Please find our quote Q-20931 for the London office fit-out: £86,400 excluding VAT, with a lead time of 6 weeks from deposit. A 30% deposit secures the slot. The quote is valid until 15 January 2027.
+
+Yours sincerely,
+Olivia Hart
+Hart & Finch Interiors
+"""
+expect = [
+  { t = "ref", value = "Q-20931" },
+  { t = "money", amount = "86400", ccy = "GBP" },
+  { t = "duration", seconds = 3628800 },
+  { t = "qty", value = "30", unit = "%" },
+  { t = "datetime", value = "2027-01-15" },
+]

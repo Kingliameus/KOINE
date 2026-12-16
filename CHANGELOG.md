@@ -1,0 +1,34 @@
+# Changelog
+
+## M0 — identity, packet codec, crypto
+- `identity`: Ed25519 keys, `did:key` (z6Mk…) encode/decode, X25519 derivation, 0600 key files (refused on load if group/other readable), secret-free reprs.
+- `slots`: 8 typed slot kinds with pydantic models, compact CBOR array wire form, canonical `display()`.
+- `packet`: §4.1 envelope + §4.2 payload as canonical CBOR with integer keys; slot-name codebook; zstd when smaller; strict decode (exact key set, canonical re-encode check).
+- `crypto`: suite `koine-v1` — Ed25519 sig over keys 0–6, XChaCha20-Poly1305 seal keyed from X25519+BLAKE2b with header AAD, hashcash postage bound to (from, to, ts, nonce).
+- Tests: round-trip, every-byte tamper, forged sender, wrong recipient, postage, key-file mode, no secrets in logs.
+
+## M1 — embeddings, compiler, renderer (MockProvider)
+- `embed`: `Embedder` interface; canonical `NomicEmbedder` (lazy, cached, Matryoshka 768→256, optional extra `koine[nomic]`) and offline `HashEmbedder` (dev space 900/901); scale-free int8 (256 B) and binary (32 B) quantisation; `registry.json`.
+- `llm`: `LLMProvider` + `LLMRequest`; deterministic `MockProvider` backed by a rule-based extractor (`llm/extract.py`); `AnthropicProvider`/`OllamaProvider` are M3 stubs.
+- `compiler`: strict JSON schema → pydantic validation (one retry) → gist with `{slot}` refs → embedding of `intent|gist|slot keys`.
+- `render`: verbatim check of every slot display string, one retry, template fallback.
+- `bench`: corpus runner for the kill gate (wire bytes int8/binary vs original, rendered and MIME email).
+- Corpus: 34 realistic business emails, 118 annotated facts (`tests/corpus/corpus.toml`).
+
+## M2 — node daemon, HTTP transport, store, CLI
+- `interpreter`: strict decode → version/addressee → Ed25519 → ±10 min window → postage (non-contacts) → replay cache → policy gate (blocked/quarantine) → unseal.
+- `router`: handler registry, score = 0.6·intent + 0.4·cosine(emb, descriptors); fallback to local re-embedding of intent+gist for unknown/foreign `emb_id`; risk gate to `human_inbox`.
+- `handlers`: `human_inbox`, `scheduler` (availability JSON, accept/counter/propose, booking, per-thread cap), `auto_ack`.
+- `node`: FastAPI `POST /koine/v1/inbox`, `GET /.well-known/koine.json`; background dispatch + render; autonomy policy (auto-send vs held drafts); `approve`.
+- `store`: SQLite (WAL) contacts, packets, threads, inbox, drafts, nonces; vectors never persisted.
+- `cli`: init, serve, whoami, contact add/list/block, send, inbox, drafts, approve, stats.
+- `transport`: HTTP; WS/relay stubs. `align.py` M4 stub.
+- `examples/two_nodes.sh`, `scripts/killgate.py`, `REPORT.md`.
+
+## Ship pass
+- Kill gate 1 re-baselined: packet vs the equivalent email as transmitted (`koine/baseline.py`: RFC 5322 + MIME + RSA-2048 DKIM, CRLF; conservative). Spec-default packet: 2.36× smaller median, 2.21× worst case. Enforced by `tests/test_killgate.py` and `scripts/killgate.py` (non-zero exit on fail).
+- `koine stats` / `koine send` report the email-on-wire ratio and the body ratio.
+- Per-contact token-bucket rate limit (§6) → 429; HTTP body cap → 413.
+- SQLite additive migration; config loader ignores unknown keys.
+- Pinned nomic-embed-text-v1.5 revision; nomic code path tested with a fake model.
+- CI: ruff, pytest on 3.11/3.13, kill gate, two-node demo.
