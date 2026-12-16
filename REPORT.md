@@ -94,7 +94,7 @@ Doing (2) alone lands at about 1× versus the body, so it doesn't rescue the 10�
 
 ## Spec deviations
 
-1. **Default embedder is `koine-hash-v1` (emb_id 900), not nomic.** huggingface.co is blocked in the build environment and torch is heavy. The nomic path is implemented (`uv sync --extra nomic`, `KOINE_EMBEDDER=nomic`, Matryoshka layer-norm → 256 → int8) but **untested**. `registry.json` has `revision: null`; it must be pinned to an HF commit hash.
+1. **Default embedder is `koine-hash-v1` (emb_id 900), not nomic.** huggingface.co is blocked in the build environment and torch is heavy. The nomic path is implemented (`uv sync --extra nomic`, `KOINE_EMBEDDER=nomic`, Matryoshka layer-norm → 256 → int8) but **untested** against the real model. `registry.json` pins revision `e9b6763023c676ca8431644204f50c2b100d9aab` (HF `main`, last modified 2026-04-07).
 2. **Gist uses `{slot}` references**, e.g. `Can we meet {when} about {topic}? Budget {budget}.`, so facts live only in slots.
 3. **Compact slot wire form:** `[type, …]` arrays plus a v1 slot-name codebook (common names travel as ints). Datetimes go on the wire as `[unix_s, IANA tz]`; the JSON/LLM side stays ISO-8601 + tz.
 4. **Seal** is XChaCha20-Poly1305 keyed from BLAKE2b(static X25519 DH ‖ from ‖ to), with AAD = [v, from, to, ts]. It has no forward secrecy; `crypto.py` is the swap point.

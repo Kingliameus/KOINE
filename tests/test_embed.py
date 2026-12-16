@@ -17,6 +17,7 @@ def test_registry_has_canonical_and_dev_spaces():
     assert reg[1]["model"] == "nomic-ai/nomic-embed-text-v1.5" and reg[1]["dims"] == 256
     assert reg[1]["quant"] == "int8" and reg[2]["quant"] == "binary"
     assert reg[900]["family"] == "hash"
+    assert all(len(reg[i]["revision"] or "") == 40 for i in (1, 2))  # pinned HF commit
 
 
 def test_int8_wire_size_and_fidelity():
