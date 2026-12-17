@@ -105,4 +105,6 @@ def test_mcp_client_over_http(served):
 def test_no_token_no_mcp(tmp_path):
     Node.init(tmp_path / "n", "Will", port=_free_port(), tz="UTC", emb_id=900)
     app = create_app(Node(tmp_path / "n"))
-    assert not any(getattr(r, "path", "") == "" for r in app.routes if r.__class__.__name__ == "Mount")
+    assert not any(
+        getattr(r, "path", "") == "" for r in app.routes if r.__class__.__name__ == "Mount"
+    )

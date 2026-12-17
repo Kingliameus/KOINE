@@ -101,7 +101,7 @@ class FakeMailbox:
         for _, addr in getaddresses([str(msg["To"])]):
             self.net.boxes.setdefault(addr.lower(), []).append(raw)
 
-    def fetch(self) -> list[tuple[str, bytes]]:
+    def fetch(self, seen=None) -> list[tuple[str, bytes]]:
         from koine import mail
 
         box = self.net.boxes.get(self.address, [])

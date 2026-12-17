@@ -877,6 +877,10 @@ dependencies = [
 anthropic = [
     { name = "anthropic" },
 ]
+hub = [
+    { name = "mcp" },
+    { name = "pyjwt", extra = ["crypto"] },
+]
 mcp = [
     { name = "mcp" },
 ]
@@ -900,9 +904,11 @@ requires-dist = [
     { name = "einops", marker = "extra == 'nomic'", specifier = ">=0.7" },
     { name = "fastapi", specifier = ">=0.110" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", marker = "extra == 'hub'", specifier = ">=2.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pydantic", specifier = ">=2.6" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'hub'", specifier = ">=2.8" },
     { name = "pynacl", specifier = ">=1.5" },
     { name = "sentence-transformers", marker = "extra == 'nomic'", specifier = ">=3.0" },
     { name = "typer", specifier = ">=0.12" },
@@ -910,7 +916,7 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.29" },
     { name = "zstandard", specifier = ">=0.22" },
 ]
-provides-extras = ["nomic", "anthropic", "mcp"]
+provides-extras = ["nomic", "anthropic", "mcp", "hub"]
 
 [package.metadata.requires-dev]
 dev = [

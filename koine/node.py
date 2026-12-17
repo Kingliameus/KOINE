@@ -566,7 +566,7 @@ class Node:
     def sync_mail(self) -> list[dict[str, Any]]:
         mb = self._mailbox()
         results = []
-        for mid, raw in mb.fetch():
+        for mid, raw in mb.fetch(seen=lambda m: self.store.mail_seen(f"{mb.provider}:{m}")):
             key = f"{mb.provider}:{mid}"
             if self.store.mail_seen(key):
                 continue

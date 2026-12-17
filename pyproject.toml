@@ -30,6 +30,8 @@ dependencies = [
 nomic = ["sentence-transformers>=3.0", "einops>=0.7"]
 anthropic = ["anthropic>=2.0"]
 mcp = ["mcp>=2.0"]
+# Hosted multi-user hub (`koine hub serve`): sign-in with Google/Microsoft + OAuth connector.
+hub = ["mcp>=2.0", "pyjwt[crypto]>=2.8"]
 
 [project.scripts]
 koine = "koine.cli:app"

@@ -12,3 +12,4 @@ build/
 *.db
 /tmp-demo/
 deploy/.env
+deploy/hub/.env

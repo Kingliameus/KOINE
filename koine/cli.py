@@ -490,3 +490,33 @@ def mail_peers() -> None:
         flag = f"  ! {r['conflict']}" if r["conflict"] else ""
         typer.echo(f"{r['addr']}  {r['did']}  {'contact ' + c.name if c else 'not a contact'}"
                    f"{flag}")  # fmt: skip
+
+
+hub_app = typer.Typer(no_args_is_help=True, help="Hosted multi-user hub (sign-in + connector)")
+app.add_typer(hub_app, name="hub")
+
+
+@hub_app.command("serve")
+def hub_serve(
+    host: str = typer.Option("127.0.0.1", help="Bind address"),
+    port: int = typer.Option(8000, help="Bind port"),
+) -> None:
+    """Run the hub. Settings come from the environment (KOINE_HUB_URL, GOOGLE_CLIENT_ID, ...)."""
+    import uvicorn
+
+    try:
+        from .hub import HubConfig, create_hub_app
+    except ImportError:
+        typer.echo('the hub needs extras: pip install "koine-node[hub]"', err=True)
+        raise typer.Exit(2) from None
+    try:
+        cfg = HubConfig.from_env()
+    except ValueError as e:
+        typer.echo(f"hub config: {e}", err=True)
+        raise typer.Exit(2) from None
+    logging.getLogger("koine").setLevel(logging.INFO)
+    idps = ", ".join(n for n, c in (("google", cfg.google), ("microsoft", cfg.microsoft)) if c)
+    typer.echo(f"koine hub on {cfg.base_url} (sign-in: {idps or 'none configured'}; "
+               f"llm: {cfg.llm}; data: {cfg.data})")  # fmt: skip
+    uvicorn.run(create_hub_app(cfg), host=host, port=port, log_level="warning",
+                proxy_headers=True)  # fmt: skip

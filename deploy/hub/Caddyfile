@@ -1,0 +1,8 @@
+# Automatic HTTPS in front of the hub. Set KOINE_DOMAIN.
+{$KOINE_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 24MB
+	}
+	reverse_proxy hub:8000
+}

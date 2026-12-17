@@ -234,6 +234,9 @@ def parse(raw: bytes) -> Inbound:
 
 
 # --- mailboxes -------------------------------------------------------------------
+Seen = Callable[[str], bool]
+
+
 class Mailbox(ABC):
     address: str
     provider: str = "base"
@@ -242,8 +245,9 @@ class Mailbox(ABC):
     def send(self, msg: EmailMessage) -> None: ...
 
     @abstractmethod
-    def fetch(self) -> list[tuple[str, bytes]]:
-        """Recent inbox messages that carry a Koine header: (provider id, raw RFC 5322)."""
+    def fetch(self, seen: Seen | None = None) -> list[tuple[str, bytes]]:
+        """Recent inbox messages that carry a Koine header: (provider id, raw RFC 5322).
+        `seen(id)` true: already ingested, skip the download."""
 
 
 def _since(days: int) -> datetime:
@@ -295,7 +299,7 @@ class SmtpImapMailbox(Mailbox):
         except (smtplib.SMTPException, OSError) as e:
             raise MailError(f"smtp send failed: {type(e).__name__}") from None
 
-    def fetch(self) -> list[tuple[str, bytes]]:
+    def fetch(self, seen: Seen | None = None) -> list[tuple[str, bytes]]:
         try:
             if self._imap_factory is not None:
                 imap = self._imap_factory(self.imap_host, self.imap_port)
@@ -313,6 +317,8 @@ class SmtpImapMailbox(Mailbox):
                 uids = (data[0] or b"").split()[-FETCH_LIMIT:]
                 out = []
                 for uid in uids:
+                    if seen and seen(uid.decode()):
+                        continue
                     typ, d = imap.uid("FETCH", uid, "(BODY.PEEK[])")  # PEEK: leave unread
                     if typ == "OK" and d and isinstance(d[0], tuple):
                         out.append((uid.decode(), d[0][1]))
@@ -336,6 +342,12 @@ class _ApiMailbox(Mailbox):
         self._token = token
         self._client = client or httpx.Client(timeout=30)
         self.since_days = since_days
+        self._plain: dict[str, None] = {}  # ids known to carry no Koine header (bounded)
+
+    def _remember_plain(self, mid: str) -> None:
+        self._plain[mid] = None
+        while len(self._plain) > 4 * FETCH_LIMIT:
+            self._plain.pop(next(iter(self._plain)))
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.address!r})"
@@ -361,7 +373,7 @@ class GmailMailbox(_ApiMailbox):
         raw = _b64u(msg.as_bytes(policy=policy.SMTP))
         self._req("POST", f"{self.API}/messages/send", json={"raw": raw})
 
-    def fetch(self) -> list[tuple[str, bytes]]:
+    def fetch(self, seen: Seen | None = None) -> list[tuple[str, bytes]]:
         r = self._req(
             "GET",
             f"{self.API}/messages",
@@ -370,6 +382,8 @@ class GmailMailbox(_ApiMailbox):
         out = []
         for m in r.json().get("messages", []):
             mid = str(m.get("id", ""))
+            if mid in self._plain or (seen and seen(mid)):
+                continue
             meta = self._req(
                 "GET",
                 f"{self.API}/messages/{mid}",
@@ -377,6 +391,7 @@ class GmailMailbox(_ApiMailbox):
             ).json()
             names = {h.get("name", "").lower() for h in meta.get("payload", {}).get("headers", [])}
             if HEADER.lower() not in names:
+                self._remember_plain(mid)
                 continue
             raw = self._req("GET", f"{self.API}/messages/{mid}", params={"format": "raw"}).json()
             out.append((mid, _unb64u(raw["raw"])))
@@ -395,7 +410,7 @@ class GraphMailbox(_ApiMailbox):
             "POST", f"{self.API}/sendMail", content=mime, headers={"Content-Type": "text/plain"}
         )
 
-    def fetch(self) -> list[tuple[str, bytes]]:
+    def fetch(self, seen: Seen | None = None) -> list[tuple[str, bytes]]:
         since = _since(self.since_days).strftime("%Y-%m-%dT%H:%M:%SZ")
         r = self._req(
             "GET",
@@ -412,6 +427,8 @@ class GraphMailbox(_ApiMailbox):
             if HEADER.lower() not in names:
                 continue
             mid = str(m["id"])
+            if seen and seen(mid):
+                continue
             out.append((mid, self._req("GET", f"{self.API}/messages/{mid}/$value").content))
         return out
 
