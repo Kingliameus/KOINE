@@ -10,6 +10,7 @@
 - CLI: `share`, `blob list|get`, `group create|list`, `send @group --attach`, `serve --host/--port`.
 - Stats/baseline: email counts attachments; `ratio_total_vs_email_wire` includes blob bytes.
 - Packaging: distribution `koine-node` 0.3.0; Dockerfile (non-root, `/data`), `deploy/` compose with Caddy TLS, `release.yml` (PyPI trusted publishing + GHCR), CI builds the image; `DEPLOY.md`.
+- License: Apache-2.0 (`LICENSE`, PEP 639 `license`/`license-files` in `pyproject.toml`).
 
 ## M0 — identity, packet codec, crypto
 - `identity`: Ed25519 keys, `did:key` (z6Mk…) encode/decode, X25519 derivation, 0600 key files (refused on load if group/other readable), secret-free reprs.

@@ -163,4 +163,4 @@ That ratio grows with plan size and thread length. Single messages without conte
 - Group membership is visible to every member (by design, for reply-all).
 - Routing in the hash space is effectively intent-gated.
 - Plain HTTP between nodes: payloads are sealed, but envelope metadata (keys, timestamp, size) is visible. Use TLS (`deploy/docker-compose.yml` ships Caddy) for anything beyond localhost.
-- No LICENSE file. Choosing one is the owner's decision.
+- License: Apache-2.0 (`LICENSE`). Token work (§12) stays gated on counsel review regardless.
