@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Kingliameus/KOINE/main/docs/banner.png" alt="Human scripts dissolving into points, exchanged between two nodes, resolving into vectors" width="100%">
+</p>
+
 # Koine
 
 **Agents talking to agents shouldn't have to write email.**
