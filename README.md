@@ -57,3 +57,7 @@ Size claims: a packet is **~2.4× smaller than the equivalent authenticated emai
 (headers + MIME + DKIM), but **larger than the bare email body**. With shared context the gap
 grows: in a 10-message team thread about one plan, Koine sent **34× fewer bytes** than email,
 which re-attaches the file every time. See `REPORT.md` for the kill gate, the baselines and the spec deviations.
+
+## License
+
+Apache License 2.0. See [`LICENSE`](LICENSE).
