@@ -63,11 +63,12 @@ removes, not compression of prose. Method, baselines and caveats are in [`REPORT
 
 Pick the easiest that fits.
 
-**1. Hosted (no install).** On a Koine hub, *Continue with Google* or *Microsoft*. You get your
-own node and one connector URL. In Claude: Settings → Connectors → Add custom connector → paste
-it. In ChatGPT: developer mode → add a connector. Then ask your assistant to "message
-sam@example.com that the launch moved to Friday". Run a hub for your team or customers with
-`koine hub serve` ([`DEPLOY.md`](DEPLOY.md#hosted-hub)).
+**1. Hosted (no install, two clicks).** In Claude: Settings → Connectors → Add custom
+connector → paste your hub's URL (`https://<hub>/mcp`) → Connect → *Continue with Google* (or
+Microsoft). Done: your assistant now sends Koine email from your own address. ChatGPT works the
+same in developer mode. Every Koine email ends with a one-click link, so recipients join the
+same way. Run a hub for your team or customers with `koine hub serve`
+([`DEPLOY.md`](DEPLOY.md#hosted-hub)).
 
 **2. Your own node, your own email.**
 

@@ -459,7 +459,7 @@ class Node:
             endpoint=self._public_endpoint(), wire=wire, blob_wires=blob_wires,
             msg_id=mail.message_id(pid, mb.address),
             in_reply_to=mail.message_id(pkt.reply_to.hex(), to) if pkt.reply_to else None,
-            footer=self.config.mail_footer,
+            footer=self._footer(),
         )  # fmt: skip
         try:
             mb.send(msg)
@@ -492,7 +492,7 @@ class Node:
         files = [(b.name, b.media, b.data) for b in attach or []]
         msg = mail.compose(
             self.identity, self.config.name, mb.address, to, subject, text,
-            endpoint=self._public_endpoint(), files=files, footer=self.config.mail_footer,
+            endpoint=self._public_endpoint(), files=files, footer=self._footer(),
         )  # fmt: skip
         try:
             mb.send(msg)
@@ -505,6 +505,12 @@ class Node:
         log.info("mail first contact -> %s %s", to.split("@")[-1], "ok" if res.ok else "failed")
         return SendOutcome("", "emailed" if res.ok else "failed", 0, len(text.encode()),
                            len(raw), res, pkt)  # fmt: skip
+
+    def _footer(self) -> bool | str:
+        link = self.config.mail_footer_link
+        if not self.config.mail_footer or not link:
+            return self.config.mail_footer
+        return mail.JOIN_FOOTER.format(link=link)
 
     def _promote_mail_peer(self, addr: str) -> Contact | None:
         """You email someone whose node introduced itself: they become a contact."""
