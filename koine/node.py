@@ -6,6 +6,7 @@ GET  /.well-known/koine.json  {did, endpoints[], emb_ids[], ...}
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import statistics
@@ -19,7 +20,8 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from . import PROTOCOL_VERSION, __version__
+from . import PROTOCOL_VERSION, __version__, a2a
+from .a2a import A2A_PATH, AutoTransport
 from .baseline import email_wire_bytes
 from .compiler import CompileContext, compile_message
 from .config import AVAILABILITY, DB, KEYFILE, NodeConfig
@@ -44,7 +46,7 @@ from .packet import (
 from .render import render_packet, split_email, subject_for, template_render
 from .router import Router
 from .store import Contact, Store
-from .transport import HttpTransport, SendResult, Transport
+from .transport import SendResult, Transport
 
 log = logging.getLogger("koine.node")
 
@@ -73,7 +75,7 @@ class Node:
         self.store = Store(self.home / DB)
         self.space = get_space(self.config.emb_id)
         self.provider = provider or get_provider(os.environ.get("KOINE_LLM") or self.config.llm)
-        self.transport = transport or HttpTransport()
+        self.transport = transport or AutoTransport()
         self.rate = RateLimiter()
         self.handlers = {h.name: h for h in default_handlers()}
         self.router = Router(self.space, list(self.handlers.values()), self.config.route_threshold)
@@ -103,6 +105,7 @@ class Node:
             "did": self.did,
             "name": self.config.name,
             "endpoints": [self.config.endpoint],
+            "a2a": self.config.endpoint.rstrip("/") + A2A_PATH,
             "emb_ids": [self.config.emb_id],
             "postage_bits": self.config.min_postage_unknown,
             "software": f"koine/{__version__}",
@@ -320,6 +323,34 @@ def create_app(node: Node) -> FastAPI:
             return JSONResponse({"error": e.reason}, status_code=e.status)
         bg.add_task(node.dispatch, res["id"])
         return JSONResponse(res, status_code=202)
+
+    @app.post(A2A_PATH)
+    async def a2a_rpc(request: Request, bg: BackgroundTasks) -> JSONResponse:
+        if int(request.headers.get("content-length") or 0) > 2 * MAX_WIRE:
+            return JSONResponse({"error": "request too large"}, status_code=413)
+        raw = await request.body()
+        if len(raw) > 2 * MAX_WIRE:
+            return JSONResponse({"error": "request too large"}, status_code=413)
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return JSONResponse(a2a.error_response(None, a2a.PARSE_ERROR, "invalid JSON"))
+        rid = body.get("id") if isinstance(body, dict) else None
+        try:
+            rid, wire = a2a.parse_call(body, request.headers.get("A2A-Version"))
+            res = await run_in_threadpool(node.receive, wire)
+        except a2a.A2AError as e:
+            return JSONResponse(a2a.error_response(rid, e.code, e.message, e.data))
+        except Rejected as e:
+            log.info("rejected A2A packet: %s", e.reason)
+            data = {"koine_status": e.status, "reason": e.reason}
+            return JSONResponse(a2a.error_response(rid, a2a.INVALID_PARAMS, e.reason, data))
+        bg.add_task(node.dispatch, res["id"])
+        return JSONResponse(a2a.receipt(rid, res))
+
+    @app.get(a2a.CARD_PATH)
+    async def agent_card() -> dict[str, Any]:
+        return a2a.agent_card(node)
 
     @app.get("/.well-known/koine.json")
     async def well_known() -> dict[str, Any]:

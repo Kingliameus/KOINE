@@ -92,6 +92,9 @@ class Store:
         self._db.close()
 
     # --- contacts --------------------------------------------------------
+    def set_endpoint(self, did: str, endpoint: str) -> None:
+        self._x("UPDATE contacts SET endpoint=? WHERE did=?", (endpoint, did))
+
     def add_contact(self, did: str, ed_pub: bytes, name: str, endpoint: str, trust: str) -> None:
         self._x(
             "INSERT INTO contacts(did, ed_pub, name, endpoint, trust, added_ms)"

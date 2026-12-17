@@ -101,13 +101,18 @@ def contact_add(
     node = _node()
     pub = PublicIdentity.from_did(did)
     if not name:
+        from .a2a import SCHEME, discover_did
+
         try:
-            wk = httpx.get(endpoint.rstrip("/") + "/.well-known/koine.json", timeout=3).json()
-            if wk.get("did") != pub.did:
+            if endpoint.startswith(SCHEME):
+                adv, name = discover_did(endpoint)
+            else:
+                wk = httpx.get(endpoint.rstrip("/") + "/.well-known/koine.json", timeout=3).json()
+                adv, name = wk.get("did"), wk.get("name")
+            if adv != pub.did:
                 typer.echo("warning: endpoint advertises a different DID", err=True)
-            name = wk.get("name") or ""
-        except (httpx.HTTPError, ValueError):
-            pass
+        except (httpx.HTTPError, ValueError, AttributeError):
+            name = ""
     c = node.add_contact(pub.did, endpoint, name or pub.did[-8:], trusted=trust)
     typer.echo(f"added {c.name} ({c.trust}) {c.did} @ {c.endpoint}")
 
