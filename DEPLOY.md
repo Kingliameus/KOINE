@@ -8,6 +8,7 @@ Peers reach it over HTTPS. There is no central server, so each client runs its o
 | Package | `pip install koine-node` (import `koine`, CLI `koine`). Published from a tag by `release.yml` |
 | Image | `ghcr.io/kingliameus/koine-node:<version>` (non-root, `/data` volume, port 7420) |
 | TLS | Caddy in `deploy/docker-compose.yml` (automatic Let's Encrypt) |
+| Hub | `deploy/hub/docker-compose.yml`: multi-user, sign-in with Google/Microsoft ([below](#hosted-hub)) |
 | GPU | Not needed. The LLM runs on the Anthropic API; the optional nomic encoder (137M) runs on CPU. A GPU only helps a self-hosted LLM via Ollama |
 
 ## 1. One node on a VPS (TLS included)
@@ -46,6 +47,7 @@ claude mcp add koine -- koine --home ~/.koine mcp
 Tools: `koine_send` (contact or `@group`, `thread`, `context`), `koine_inbox`, `koine_thread`,
 `koine_put_context` / `koine_get_context`, `koine_contacts`, `koine_drafts`, `koine_approve`.
 Run `koine serve` alongside it so the node can receive. Both processes share the store.
+`koine_send` also takes an email address (`subject` optional); `koine_check_mail` syncs now.
 
 **A2A agents (spec v1.0):** JSON-RPC `SendMessage` at `https://host/a2a/v1` with header
 `A2A-Version: 1.0`, carrying one part `{"raw": base64(envelope), "mediaType": "application/koine+cbor"}`
@@ -63,6 +65,74 @@ koine blob list ; koine blob get <sha>
 Each member gets one sealed copy of a blob. Later messages carry only its 32-byte hash.
 In the test thread (10 messages, 3 people, 14 KB plan), Koine sent **34× fewer bytes than email**.
 
+## 6. Email
+
+Any node can use the owner's mailbox as a carrier (see README, *Koine over email*):
+
+```bash
+koine mail setup --address you@gmail.com --provider gmail   # or icloud | fastmail | custom
+koine mail sync ; koine mail peers
+```
+Gmail and iCloud need an app password (2-step verification on). The password is stored in
+`mail.json` (mode 0600) unless you pass `--no-store-password` and set `KOINE_MAIL_PASSWORD`.
+`koine serve` syncs every `mail_poll_s` seconds (config, default 60).
+
+## 7. Remote MCP connector (one node)
+
+```bash
+koine mcp-token          # creates mcp.token (0600) and prints the `claude mcp add` line
+koine serve              # now also serves https://<node>/mcp behind that bearer token
+```
+For connectors that need OAuth sign-in (Claude and ChatGPT web apps), use the hub.
+
+## Hosted hub
+
+One service, many users. Each user signs in with Google or Microsoft and gets their own node
+(own key) at `https://<hub>/u/<id>`, Gmail or Outlook as the mailbox, and one connector URL
+`https://<hub>/mcp` that Claude and ChatGPT add by URL (OAuth 2.1, dynamic client registration).
+
+```bash
+cp deploy/hub/.env.example deploy/hub/.env      # domain, operator, sign-in apps, LLM key
+docker compose -f deploy/hub/docker-compose.yml up -d
+```
+Without Docker: `pip install "koine-node[hub,anthropic]"`, set the env below, run
+`koine hub serve --host 127.0.0.1 --port 8000` behind a TLS proxy.
+
+**Google** (Google Cloud console):
+1. APIs & Services → enable the **Gmail API**.
+2. OAuth consent screen: app name, support email, privacy policy `https://<hub>/privacy`;
+   scopes `openid`, `email`, `profile`, `gmail.send`, `gmail.readonly`.
+3. Credentials → OAuth client ID → *Web application*; redirect URI
+   `https://<hub>/callback/google`. Put the ID and secret in `GOOGLE_CLIENT_ID/SECRET`.
+
+`gmail.readonly` is a restricted scope. While the app is in *Testing*, only listed test users
+(up to 100) can sign in and their refresh tokens expire after 7 days. Going public needs
+Google's verification and a yearly third-party security assessment. A Workspace org can mark
+the app *Internal* and skip both (team hubs).
+
+**Microsoft** (Entra admin center → App registrations → New):
+1. Supported accounts: *any organizational directory and personal Microsoft accounts*
+   (or your org only, then set `MICROSOFT_TENANT` to its tenant ID).
+2. Redirect URI (Web): `https://<hub>/callback/microsoft`.
+3. Certificates & secrets → new client secret. API permissions → Microsoft Graph, delegated:
+   `openid`, `email`, `profile`, `offline_access`, `User.Read`, `Mail.Send`, `Mail.Read`.
+4. Put the IDs in `MICROSOFT_CLIENT_ID/SECRET`. Publisher verification avoids the
+   "unverified" warning for users outside your org.
+
+| Env | Default | |
+|---|---|---|
+| `KOINE_HUB_URL` | (required) | public origin, https |
+| `KOINE_HUB_DATA` | `~/.koine-hub` (`/data` in compose) | `hub.sqlite`, `hub.secret`, `users/<id>/` nodes |
+| `KOINE_HUB_SECRET` | generated into the data dir | signs sessions, seals mail tokens; keep it stable |
+| `KOINE_HUB_OPERATOR` | | your name + contact, shown on `/privacy` |
+| `KOINE_HUB_LLM` | `mock` | `anthropic` for real compile/render (one key for all users) |
+| `KOINE_HUB_ALLOWED_DOMAINS` | | e.g. `acme.com`: only these emails may sign up |
+| `KOINE_HUB_MAIL_POLL_S` | `120` | mailbox sync interval, 0 = off |
+
+**Back up the data volume** (user keys, `hub.sqlite`, `hub.secret`). The hub is one process
+with SQLite: scale it up, not out. Users delete their account (node, keys, messages, tokens)
+from their page.
+
 ## Configuration
 
 | Env | Default | |
@@ -75,6 +145,7 @@ In the test thread (10 messages, 3 people, 14 KB plan), Koine sent **34× fewer 
 | `ANTHROPIC_API_KEY` | | or an `ant auth login` profile on a workstation |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | |
 | `KOINE_EMBEDDER` | `auto` | `nomic` needs the `nomic` extra (CPU is fine) |
+| `KOINE_MAIL_PASSWORD` | | mailbox app password (instead of storing it in `mail.json`) |
 
 ## Releasing (owner)
 
