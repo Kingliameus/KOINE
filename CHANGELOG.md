@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `scripts/killgate.py --llm anthropic|ollama`: runs the kill gate through a real model, with `--workers`, `--limit`, live progress, a per-message issue list and `--out` JSON. A failed compile or render call becomes a failed row instead of stopping the run.
+
 ## 0.3.1 — release fixes
 - `release.yml`: the `pypi` job now keeps `contents: read` (its job-level `id-token: write` had dropped it, so checkout failed on a private repo).
 - CI: the localhost latency test takes its budget from `KOINE_LATENCY_BUDGET_MS` (250 ms on shared runners; the default stays 50 ms).
