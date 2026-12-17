@@ -80,5 +80,5 @@ In the test thread (10 messages, 3 people, 14 KB plan), Koine sent **34× fewer 
 
 1. On PyPI, add a trusted publisher for project `koine-node`: repo `Kingliameus/KOINE`, workflow
    `release.yml`, environment `pypi`.
-2. Bump `version` in `pyproject.toml` and `koine/__init__.py`, then `git tag v0.3.0 && git push origin v0.3.0`.
+2. Bump `version` in `pyproject.toml` and `koine/__init__.py`, then publish a GitHub release with a new tag `vX.Y.Z` on `main` (or `git tag vX.Y.Z && git push origin vX.Y.Z`).
    Tests run, then the wheel goes to PyPI and the image to GHCR.

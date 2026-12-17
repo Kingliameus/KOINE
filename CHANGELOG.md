@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — release fixes
+- `release.yml`: the `pypi` job now keeps `contents: read` (its job-level `id-token: write` had dropped it, so checkout failed on a private repo).
+- CI: the localhost latency test takes its budget from `KOINE_LATENCY_BUDGET_MS` (250 ms on shared runners; the default stays 50 ms).
+- README rewritten as the project landing page, with a banner (`docs/banner.png`) and a GitHub social preview (`docs/social-preview.png`).
+
 ## 0.3.0 — M3 progress: real LLMs, A2A, dev-team features, deploy
 - `llm/anthropic.py`: Claude via the Messages API (default `claude-opus-5-5`), structured JSON output, effort per task, refusal fallback, `LLMError` on refusal/truncation. `llm/ollama.py`: local models via `/api/chat` with JSON-schema `format`.
 - `compiler.api_schema()`: a structured-output-safe schema (slot list instead of a typed map); `CompilerOutput` accepts both forms. The system prompt is tightened for real models.
