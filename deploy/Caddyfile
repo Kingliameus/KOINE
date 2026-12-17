@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt) in front of the node. Set KOINE_DOMAIN.
+{$KOINE_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 24MB
+	}
+	reverse_proxy koine:7420
+}

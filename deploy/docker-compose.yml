@@ -1,0 +1,27 @@
+# One Koine node behind Caddy (TLS). Usage:
+#   cp deploy/.env.example deploy/.env   # edit it
+#   docker compose -f deploy/docker-compose.yml up -d
+services:
+  koine:
+    image: ghcr.io/kingliameus/koine-node:latest
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      KOINE_ENDPOINT: https://${KOINE_DOMAIN}
+    volumes:
+      - koine-data:/data
+    expose: ["7420"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      KOINE_DOMAIN: ${KOINE_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [koine]
+volumes:
+  koine-data:
+  caddy-data:

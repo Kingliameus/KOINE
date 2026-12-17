@@ -856,8 +856,8 @@ wheels = [
 ]
 
 [[package]]
-name = "koine"
-version = "0.2.0"
+name = "koine-node"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "cbor2" },

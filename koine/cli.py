@@ -78,7 +78,10 @@ def whoami(as_json: bool = typer.Option(False, "--json")) -> None:
 
 
 @app.command()
-def serve() -> None:
+def serve(
+    host: str = typer.Option("", help="Bind address (default: from config)"),
+    port: int = typer.Option(0, help="Bind port (default: from config)"),
+) -> None:
     """Run the node daemon."""
     import uvicorn
 
@@ -87,7 +90,13 @@ def serve() -> None:
     node = _node()
     logging.getLogger("koine").setLevel(logging.INFO)
     typer.echo(f"koine node {node.config.name} {node.did} on {node.config.endpoint}")
-    uvicorn.run(create_app(node), host=node.config.host, port=node.config.port, log_level="warning")
+    uvicorn.run(
+        create_app(node),
+        host=host or node.config.host,
+        port=port or node.config.port,
+        log_level="warning",
+        proxy_headers=True,
+    )
 
 
 @contact_app.command("add")

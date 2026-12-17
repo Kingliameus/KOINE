@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — M3 progress: real LLMs, A2A, dev-team features, deploy
+- `llm/anthropic.py`: Claude via the Messages API (default `claude-opus-5-5`), structured JSON output, effort per task, refusal fallback, `LLMError` on refusal/truncation. `llm/ollama.py`: local models via `/api/chat` with JSON-schema `format`.
+- `compiler.api_schema()`: a structured-output-safe schema (slot list instead of a typed map); `CompilerOutput` accepts both forms. The system prompt is tightened for real models.
+- `a2a.py`: A2A v1.0 binding (JSON-RPC `SendMessage`, agent card, error codes, `A2A-Version`), `A2ATransport`, `AutoTransport` (`a2a+https://` endpoints).
+- `blobs.py`: context blobs (sealed per peer, domain-separated key, signed, zstd, sha256-addressed, deduped per peer); `POST /koine/v1/blob`, also over A2A.
+- Groups: `GroupRef` (payload key 11), `create_group`/`send_group`, reply-all, spoofing ignored, no auto-ack on broadcasts.
+- `mcp_server.py` + `koine mcp`: MCP tools for Claude Code and other agents.
+- CLI: `share`, `blob list|get`, `group create|list`, `send @group --attach`, `serve --host/--port`.
+- Stats/baseline: email counts attachments; `ratio_total_vs_email_wire` includes blob bytes.
+- Packaging: distribution `koine-node` 0.3.0; Dockerfile (non-root, `/data`), `deploy/` compose with Caddy TLS, `release.yml` (PyPI trusted publishing + GHCR), CI builds the image; `DEPLOY.md`.
+
 ## M0 — identity, packet codec, crypto
 - `identity`: Ed25519 keys, `did:key` (z6Mk…) encode/decode, X25519 derivation, 0600 key files (refused on load if group/other readable), secret-free reprs.
 - `slots`: 8 typed slot kinds with pydantic models, compact CBOR array wire form, canonical `display()`.
