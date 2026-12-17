@@ -854,7 +854,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=0.40" },
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.0" },
     { name = "cbor2", specifier = ">=5.6" },
     { name = "einops", marker = "extra == 'nomic'", specifier = ">=0.7" },
     { name = "fastapi", specifier = ">=0.110" },

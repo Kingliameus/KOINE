@@ -19,6 +19,10 @@ class LLMRequest:
     context: dict[str, Any] = field(default_factory=dict)
 
 
+class LLMError(Exception):
+    """Provider failed (network, refusal, truncation). Message carries no prompt text."""
+
+
 class LLMProvider(ABC):
     name: str = "base"
 

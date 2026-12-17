@@ -72,7 +72,7 @@ class Node:
         self.identity = Identity.load(self.home / KEYFILE)
         self.store = Store(self.home / DB)
         self.space = get_space(self.config.emb_id)
-        self.provider = provider or get_provider(self.config.llm)
+        self.provider = provider or get_provider(os.environ.get("KOINE_LLM") or self.config.llm)
         self.transport = transport or HttpTransport()
         self.rate = RateLimiter()
         self.handlers = {h.name: h for h in default_handlers()}

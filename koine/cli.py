@@ -134,10 +134,16 @@ def send(
     show: bool = typer.Option(False, "--show", help="Print the compiled packet"),
 ) -> None:
     """Compile English to a packet, seal it and send it."""
+    from .compiler import CompileError
+    from .llm.base import LLMError
     from .packet import packet_to_json
 
     node = _node()
-    out = node.send_text(to, text, thread=bytes.fromhex(thread) if thread else None)
+    try:
+        out = node.send_text(to, text, thread=bytes.fromhex(thread) if thread else None)
+    except (CompileError, LLMError) as e:
+        typer.echo(f"compile failed: {e}", err=True)
+        raise typer.Exit(3) from None
     typer.echo(
         f"{out.status} {out.packet_id} {out.pkt.intent_name} packet={out.wire_bytes}B "
         f"email-on-wire={out.email_wire_bytes}B ({out.email_wire_bytes / out.wire_bytes:.2f}x) "
