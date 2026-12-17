@@ -21,6 +21,7 @@ dependencies = [
 # Canonical Koine-E encoder (nomic-embed-text-v1.5). Pulls torch; opt-in.
 nomic = ["sentence-transformers>=3.0", "einops>=0.7"]
 anthropic = ["anthropic>=2.0"]
+mcp = ["mcp>=2.0"]
 
 [project.scripts]
 koine = "koine.cli:app"

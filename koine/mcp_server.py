@@ -1,0 +1,263 @@
+"""MCP server: lets Claude Code (or any MCP client) talk Koine with the node's identity.
+
+Run with `koine mcp` (stdio). Sends go out with this node's key; receiving stays with
+`koine serve`. Both processes share the node's SQLite store safely (WAL).
+
+Claude Code:  claude mcp add koine -- koine --home ~/.koine mcp
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeVar
+
+if TYPE_CHECKING:
+    from .node import Node
+
+INSTRUCTIONS = """Koine is a compact, signed and encrypted messaging protocol between agents.
+Use it to coordinate with other people's agents (teammates, vendors) instead of email.
+- koine_send: write plain English; the node compiles it into typed facts (dates, money,
+  ids, paths) plus a short gist. Address a contact by name or a group as @name. Reuse a
+  thread id to continue a conversation.
+- Large context (plans, diffs, specs): koine_put_context once, then pass its sha256 in
+  `context` on later sends. Peers get each blob once; later messages carry only its hash.
+- koine_inbox / koine_thread to read; koine_get_context to fetch a referenced blob.
+- Drafts the node prepared on its own need koine_approve before they are sent."""
+
+MAX_CONTEXT_RETURN = 256 * 1024
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _expected_errors(fn: F) -> F:
+    """Turn anticipated failures into MCP tool errors the model can read and act on."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from .blobs import BlobError
+    from .compiler import CompileError
+    from .llm.base import LLMError
+
+    @functools.wraps(fn)
+    def wrapper(*a: Any, **kw: Any) -> Any:
+        try:
+            return fn(*a, **kw)
+        except KeyError as e:
+            raise ToolError(str(e.args[0]) if e.args else "not found") from None
+        except BlobError as e:
+            raise ToolError(f"context blob: {e.reason}") from None
+        except (ValueError, OSError, CompileError, LLMError) as e:
+            raise ToolError(str(e)) from None
+
+    return wrapper  # type: ignore[return-value]
+
+
+def _send_rows(outs: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "packet_id": o.packet_id,
+            "status": o.status,
+            "intent": o.pkt.intent_name,
+            "thread": o.pkt.thread.hex(),
+            "packet_bytes": o.wire_bytes,
+            "blob_bytes": o.blob_bytes,
+            "email_wire_bytes": o.email_wire_bytes,
+            "peer_receipt": o.result.detail,
+        }
+        for o in outs
+    ]
+
+
+def _payload(row: Any) -> dict[str, Any]:
+    try:
+        return json.loads(row["payload"] or "{}")
+    except ValueError:
+        return {}
+
+
+def build_server(node: Node) -> Any:
+    from mcp.server.mcpserver import MCPServer
+    from mcp_types import ToolAnnotations
+
+    from . import __version__
+
+    srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS)
+    read = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+
+    def blobs_for(context: list[str] | None) -> list[Any]:
+        out = []
+        for sha in context or []:
+            got = node.blob(sha)
+            if got is None:
+                raise ValueError(f"unknown context blob {sha!r}; use koine_put_context first")
+            row, data = got
+            out.append(node.put_blob(data, row["name"], row["media"]))
+        return out
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_whoami() -> dict[str, Any]:
+        """This node's identity and endpoints."""
+        return node.well_known()
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_contacts() -> list[dict[str, Any]]:
+        """Known contacts (name, DID, trust level) and groups (@name with members)."""
+        rows: list[dict[str, Any]] = [
+            {"name": c.name, "did": c.did, "trust": c.trust, "endpoint": c.endpoint}
+            for c in node.store.contacts()
+        ]
+        for g in node.store.groups():
+            _, members = node.store.group(g["gid"])
+            names = []
+            for pub in members:
+                c = node.store.contact_by_pub(pub)
+                names.append("me" if pub == node.identity.ed_pub else (c.name if c else "?"))
+            rows.append({"name": "@" + g["name"], "group": True, "members": names})
+        return rows
+
+    @srv.tool(annotations=write)
+    @_expected_errors
+    def koine_send(
+        to: str, text: str, thread: str | None = None, context: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Send a message. `to`: contact name/DID or @group. `thread`: hex id to continue.
+        `context`: sha256s from koine_put_context to reference (pushed once per peer)."""
+        th = bytes.fromhex(thread) if thread else None
+        attach = blobs_for(context)
+        if to.startswith("@"):
+            outs = node.send_group(to, text, thread=th, attach=attach)
+        else:
+            outs = [node.send_text(to, text, thread=th, attach=attach)]
+        return _send_rows(outs)
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_inbox(thread: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Received messages, newest last, rendered to English with routing notes."""
+        rows = node.store.inbox(thread)[-max(1, min(limit, 200)) :]
+        out = []
+        for r in rows:
+            c = node.store.contact_by_ref(r["peer"])
+            p = node.store.packet(r["packet_id"])
+            out.append(
+                {
+                    "packet_id": r["packet_id"],
+                    "from": c.name if c else r["peer"],
+                    "thread": r["thread"],
+                    "intent": r["intent"],
+                    "subject": r["subject"],
+                    "body": r["body"],
+                    "route": r["route"],
+                    "needs_approval": bool(r["needs_approval"]),
+                    "context": [x["sha256"] for x in _payload(p).get("refs", [])] if p else [],
+                }
+            )
+        return out
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_thread(thread: str) -> list[dict[str, Any]]:
+        """Every packet in a thread (both directions) as typed facts: intent, slots, gist."""
+        rows = [r for r in node.store.packets() if (r["thread"] or "").startswith(thread)]
+        out = []
+        for r in rows:
+            c = node.store.contact_by_ref(r["peer"])
+            pl = _payload(r)
+            out.append(
+                {
+                    "packet_id": r["id"],
+                    "direction": r["direction"],
+                    "peer": c.name if c else r["peer"],
+                    "intent": r["intent"],
+                    "slots": pl.get("slots", {}),
+                    "gist": pl.get("gist", ""),
+                    "context": [x["sha256"] for x in pl.get("refs", [])],
+                    "status": r["status"],
+                }
+            )
+        return out
+
+    @srv.tool(annotations=write)
+    @_expected_errors
+    def koine_put_context(
+        content: str | None = None,
+        path: str | None = None,
+        name: str = "context.md",
+        to: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Store a context blob (text `content` or a file `path`) and optionally push it to
+        contacts/@groups now. Returns its sha256 for `context` on koine_send."""
+        if (content is None) == (path is None):
+            raise ValueError("give exactly one of content or path")
+        if path is not None:
+            p = Path(path).expanduser()
+            data, name = p.read_bytes(), p.name
+        else:
+            data = content.encode()  # type: ignore[union-attr]
+        media = "text/markdown" if name.endswith(".md") else "text/plain"
+        blob = node.put_blob(data, name, media)
+        pushed = {}
+        for t in to or []:
+            members = (
+                [node.store.contact_by_pub(m) for m in node.group_ref(t).members]
+                if t.startswith("@")
+                else [node.contact(t)]
+            )
+            for c in members:
+                if c is not None and c.ed_pub != node.identity.ed_pub:
+                    pushed[c.name] = node.share(c.did, blob)
+        return {"sha256": blob.hex, "name": blob.name, "bytes": len(data), "pushed": pushed}
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_get_context(sha256: str) -> dict[str, Any]:
+        """Fetch a context blob by sha256 (or unique prefix) as text."""
+        got = node.blob(sha256)
+        if got is None:
+            raise ValueError("no such blob here (not received yet, or prefix not unique)")
+        row, data = got
+        text = data[:MAX_CONTEXT_RETURN].decode("utf-8", errors="replace")
+        return {
+            "sha256": row["sha"],
+            "name": row["name"],
+            "media": row["media"],
+            "bytes": len(data),
+            "truncated": len(data) > MAX_CONTEXT_RETURN,
+            "text": text,
+        }
+
+    @srv.tool(annotations=read)
+    @_expected_errors
+    def koine_drafts() -> list[dict[str, Any]]:
+        """Replies the node drafted on its own and is holding for approval."""
+        out = []
+        for d in node.store.drafts():
+            pl = _payload(d)
+            out.append(
+                {
+                    "draft_id": d["id"],
+                    "to": d["peer"],
+                    "intent": pl.get("intent_name"),
+                    "slots": pl.get("slots", {}),
+                    "gist": pl.get("gist", ""),
+                    "reason": d["reason"],
+                    "risk": d["risk"],
+                }
+            )
+        return out
+
+    @srv.tool(annotations=write)
+    @_expected_errors
+    def koine_approve(draft_id: str) -> list[dict[str, Any]]:
+        """Send a held draft."""
+        return _send_rows([node.approve(draft_id)])
+
+    return srv
+
+
+def run(node: Node) -> None:
+    build_server(node).run("stdio")

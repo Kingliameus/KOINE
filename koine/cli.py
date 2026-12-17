@@ -354,3 +354,14 @@ def stats(as_json: bool = typer.Option(False, "--json")) -> None:
 
 if __name__ == "__main__":  # pragma: no cover
     app()
+
+
+@app.command()
+def mcp() -> None:
+    """Run the MCP server on stdio (for Claude Code and other MCP clients)."""
+    try:
+        from .mcp_server import run
+    except ImportError:  # pragma: no cover
+        typer.echo("install the mcp extra: uv sync --extra mcp", err=True)
+        raise typer.Exit(1) from None
+    run(_node())
