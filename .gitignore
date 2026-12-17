@@ -12,3 +12,5 @@ build/
 *.db
 /tmp-demo/
 deploy/.env
+
+marketing/data/
