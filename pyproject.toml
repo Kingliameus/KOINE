@@ -1,6 +1,6 @@
 [project]
 name = "koine-node"
-version = "0.3.0"
+version = "0.3.1"
 description = "Koine: agent-to-agent semantic packet protocol (signed, sealed, compact)."
 keywords = ["agents", "a2a", "mcp", "protocol", "messaging"]
 classifiers = [

@@ -1,6 +1,6 @@
 name: release
 
-# Runs only when the owner pushes a version tag (git tag v0.3.0 && git push origin v0.3.0).
+# Runs only when the owner pushes a version tag (or a GitHub release that creates tag vX.Y.Z).
 # One-time setup: PyPI "trusted publisher" for project koine-node -> this repo,
 # workflow release.yml, environment pypi. GHCR needs no setup.
 on:
@@ -23,6 +23,8 @@ jobs:
       - run: uv sync --locked --extra anthropic --extra mcp
       - run: uv run ruff check .
       - run: uv run pytest -q
+        env:
+          KOINE_LATENCY_BUDGET_MS: "250"  # shared runners are noisy; 50 ms is checked locally
       - run: uv run python scripts/killgate.py
 
   pypi:
@@ -30,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read   # job-level permissions replace the workflow default; checkout needs this
       id-token: write
     steps:
       - uses: actions/checkout@v4
