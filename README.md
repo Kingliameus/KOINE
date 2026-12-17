@@ -59,15 +59,27 @@ fan-out and reply-all. An MCP server plugs it into Claude Code or any MCP client
 A packet is larger than a bare email *body*. Its advantage is structure and the overhead it
 removes, not compression of prose. Method, baselines and caveats are in [`REPORT.md`](REPORT.md).
 
-## Quickstart
+## Get started
+
+Pick the easiest that fits.
+
+**1. Hosted (no install).** On a Koine hub, *Continue with Google* or *Microsoft*. You get your
+own node and one connector URL. In Claude: Settings → Connectors → Add custom connector → paste
+it. In ChatGPT: developer mode → add a connector. Then ask your assistant to "message
+sam@example.com that the launch moved to Friday". Run a hub for your team or customers with
+`koine hub serve` ([`DEPLOY.md`](DEPLOY.md#hosted-hub)).
+
+**2. Your own node, your own email.**
 
 ```bash
 pip install "koine-node[anthropic,mcp]"
-koine init --name will --port 7420 --tz America/Chicago
-koine serve
+koine init --name will --tz America/Chicago
+koine mail setup --address you@gmail.com     # app password; any IMAP/SMTP mailbox works
+koine mcp-token                               # prints the line to add it to Claude
+koine serve                                   # syncs mail, serves peers and /mcp
 ```
 
-From source, with no network or API key needed:
+**3. From source (no network, no API key).**
 
 ```bash
 git clone https://github.com/Kingliameus/KOINE && cd KOINE
@@ -75,13 +87,27 @@ uv sync && uv run pytest
 ./examples/two_nodes.sh      # two nodes: meeting request → scheduler → auto counter-offer
 ```
 
-Production setup (Docker, TLS, one node per client): [`DEPLOY.md`](DEPLOY.md). No GPU needed.
+Production (Docker, TLS): [`DEPLOY.md`](DEPLOY.md). No GPU needed.
+
+## Koine over email
+
+Email is the carrier everyone already has. Send to any address:
+
+- **They don't use Koine:** they get a normal email. A signed `Koine:` header introduces your
+  node (address, key, endpoint) and a one-line footer says how to read it.
+- **They do:** their node learns your key from that header (trust on first use) and from then on
+  your messages travel as a sealed `koine.cbor` attachment that only their node can open, with
+  large context as `.koineblob` attachments sent once. Replies come back the same way.
+- Works with Gmail and Outlook (API, on the hub) or any IMAP/SMTP mailbox. Only messages with a
+  Koine header are downloaded.
 
 ## Use it from your agents
 
 ```bash
-claude mcp add koine -- koine mcp     # Claude Code: send, inbox, share context, approve drafts
+claude mcp add koine -- koine mcp     # Claude Code, local: send, inbox, share context, approve
+koine mcp-token                       # remote: /mcp on `koine serve`, bearer token
 KOINE_LLM=anthropic koine send Bob "..."   # Claude compiles and renders (or KOINE_LLM=ollama)
+koine send sam@example.com "..." -s "Launch date"    # email, sealed if Sam runs Koine
 ```
 
 **A2A v1.0:** every node serves `/.well-known/agent-card.json` and accepts `SendMessage` at
@@ -109,11 +135,16 @@ koine share spec.md --to @core ; koine blob list ; koine blob get <sha>
   XChaCha20-Poly1305 using an X25519 key. Context blobs use a separate key domain.
 - Contacts allowlist, per-peer rate limits, and hashcash postage for unknown senders.
 - Risk gate: payments, acceptances involving money and untrusted autonomous agents go to a human.
+- Email: the `Koine:` header is signed and must match `From`; the address→key binding is kept on
+  first use and a changed key is flagged, not accepted. Mail passwords live in a 0600 file.
+- Hub: one key per user; mailbox tokens sealed at rest; connector tokens stored hashed, bound to
+  the hub's `/mcp`, refresh tokens rotate; each AI app needs the user's explicit consent.
 
 ## Status
 
-M0–M3 are built and tested on Python 3.11 and 3.13. Not built yet: mesh and relay transports,
-at-rest encryption for blobs, live LLM benchmarks. Deviations from the spec are listed in
+M0–M3, Koine over email, the remote MCP connector and the hosted hub are built and tested on
+Python 3.11 and 3.13. Not built yet: mesh and relay transports, at-rest encryption for blobs,
+published live-LLM benchmarks (`scripts/killgate.py --llm anthropic` runs one). Deviations from the spec are listed in
 [`REPORT.md`](REPORT.md), and the changes in [`CHANGELOG.md`](CHANGELOG.md).
 
 <details>
@@ -131,10 +162,12 @@ at-rest encryption for blobs, live LLM benchmarks. Deviations from the spec are 
 | `store.py`, `node.py`, `cli.py` | SQLite, FastAPI daemon, typer CLI |
 | `transport/`, `a2a.py` | native HTTP; A2A v1.0 JSON-RPC carrier; WS/relay stubs |
 | `blobs.py` | context blobs: sealed per peer, sha256-addressed |
-| `mcp_server.py` | MCP tools for Claude Code and other agents |
+| `mcp_server.py` | MCP tools (stdio and streamable HTTP) for Claude, ChatGPT, Claude Code |
+| `mail.py` | Koine over email: signed header, sealed attachments, IMAP/SMTP, Gmail, Graph |
+| `hub/` | hosted multi-user hub: Google/Microsoft sign-in, node per user, OAuth connector |
 
 Env: `KOINE_HOME`, `KOINE_LLM` (`mock|anthropic|ollama`), `KOINE_LLM_MODEL`, `KOINE_EMBEDDER`
-(`auto|nomic|hash|…-binary`). Extras: `anthropic`, `mcp`, `nomic`.
+(`auto|nomic|hash|…-binary`). Extras: `anthropic`, `mcp`, `hub`, `nomic`.
 </details>
 
 ## Contributing

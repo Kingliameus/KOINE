@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+
+## 0.4.0 — email, remote connector, hosted hub
+- **Koine over email** (`mail.py`): a signed `Koine:` discovery header (address, DID, endpoint; must match `From`), sealed `koine.cbor` packets and `.koineblob` context as attachments, trust-on-first-use address→key binding with conflict flagging, a 7-day email replay window. Mailboxes: IMAP/SMTP (app passwords; presets for Gmail, iCloud, Fastmail), Gmail API, Microsoft Graph. Non-Koine recipients get a normal email with a one-line footer.
+- Node: `send_text`/`koine send` accept email addresses; replies go back on the carrier they came on; direct delivery falls back to email when a contact has one; `sync_mail` + a background poller in `koine serve`.
+- CLI: `koine mail setup|sync|peers`, `koine send --subject`, `koine mcp-token`, `koine hub serve`.
+- **Remote MCP**: `koine serve` serves `/mcp` (streamable HTTP, stateless) behind the owner's bearer token. Remote servers never read server-side paths. New tools/args: `koine_check_mail`, `koine_send(subject=…)`, contacts show email.
+- **Hosted hub** (`koine/hub`, extra `hub`): sign in with Google or Microsoft (OIDC + PKCE, ID tokens verified against JWKS), one node per user at `/u/<id>`, Gmail/Outlook as the mailbox (tokens sealed at rest, refreshed on demand, turned off when revoked), an OAuth 2.1 authorization server for the `/mcp` connector (dynamic registration, consent page, hashed tokens bound to `/mcp`, rotating refresh tokens, revocation), dashboard, approvals, account deletion, privacy page, optional email-domain allowlist. Deploy: `deploy/hub/`.
 - `scripts/killgate.py --llm anthropic|ollama`: runs the kill gate through a real model, with `--workers`, `--limit`, live progress, a per-message issue list and `--out` JSON. A failed compile or render call becomes a failed row instead of stopping the run.
 
 ## 0.3.1 — release fixes

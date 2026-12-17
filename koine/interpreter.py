@@ -60,9 +60,13 @@ class DecodedPacket:
         return self.contact.name if self.contact and self.contact.name else self.sender.did[-8:]
 
 
-def interpret(node: Node, wire: bytes, now: int | None = None) -> DecodedPacket:
+def interpret(
+    node: Node, wire: bytes, now: int | None = None, window_ms: int | None = None
+) -> DecodedPacket:
+    """`window_ms` widens the timestamp window for store-and-forward carriers (email)."""
     now = now_ms() if now is None else now
     cfg = node.config
+    window = window_ms or cfg.ts_window_ms
     # 1. verify
     try:
         env = Envelope.decode(wire)
@@ -76,7 +80,7 @@ def interpret(node: Node, wire: bytes, now: int | None = None) -> DecodedPacket:
         verify_envelope(env)
     except CryptoFailure as e:
         raise Rejected(401, "bad signature") from e
-    if abs(now - env.ts) > cfg.ts_window_ms:
+    if abs(now - env.ts) > window:
         raise Rejected(400, "timestamp outside window")
     contact = node.store.contact_by_pub(env.sender)
     per_min, burst = (
@@ -89,7 +93,9 @@ def interpret(node: Node, wire: bytes, now: int | None = None) -> DecodedPacket:
     need = 0 if contact else cfg.min_postage_unknown
     if postage_bits(env) < need:
         raise Rejected(402, "insufficient postage")
-    if not node.store.check_and_store_nonce(env.nonce, env.ts, now - 2 * cfg.ts_window_ms):
+    # keep nonces for the widest window any carrier accepts, so no carrier can replay
+    keep = 2 * max(cfg.ts_window_ms, cfg.mail_window_ms, window)
+    if not node.store.check_and_store_nonce(env.nonce, env.ts, now - keep):
         raise Rejected(409, "replayed nonce")
     # 2. policy gate
     if contact and contact.trust == "blocked":

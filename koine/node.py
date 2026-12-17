@@ -6,10 +6,12 @@ GET  /.well-known/koine.json  {did, endpoints[], emb_ids[], ...}
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import statistics
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -20,7 +22,7 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from . import PROTOCOL_VERSION, __version__, a2a, blobs
+from . import PROTOCOL_VERSION, __version__, a2a, blobs, mail
 from .a2a import A2A_PATH, AutoTransport
 from .baseline import email_wire_bytes
 from .blobs import Blob, BlobDir, BlobError, make_blob
@@ -34,6 +36,7 @@ from .handlers.scheduler import first_when
 from .identity import Identity, PublicIdentity
 from .interpreter import DecodedPacket, RateLimiter, Rejected, interpret
 from .llm.base import LLMProvider, get_provider
+from .mail import Mailbox, MailError
 from .packet import (
     MAX_WIRE,
     AttachmentRef,
@@ -72,6 +75,7 @@ class Node:
         home: Path,
         transport: Transport | None = None,
         provider: LLMProvider | None = None,
+        mailbox: Mailbox | None = None,
     ) -> None:
         self.home = Path(home)
         self.config = NodeConfig.load(self.home)
@@ -84,6 +88,14 @@ class Node:
         self.blobdir = BlobDir(self.home / "blobs")
         self.handlers = {h.name: h for h in default_handlers()}
         self.router = Router(self.space, list(self.handlers.values()), self.config.route_threshold)
+        self._mail_error = ""
+        self.mailbox = mailbox
+        if mailbox is None:
+            try:
+                self.mailbox = mail.load_mailbox(self.home)
+            except (MailError, OSError, ValueError, KeyError) as e:  # bad mail.json: mail off
+                self._mail_error = str(e)
+                log.warning("email disabled: %s", e)
 
     # --- setup -----------------------------------------------------------
     @classmethod
@@ -113,6 +125,7 @@ class Node:
             "a2a": self.config.endpoint.rstrip("/") + A2A_PATH,
             "emb_ids": [self.config.emb_id],
             "postage_bits": self.config.min_postage_unknown,
+            "email": self.mailbox is not None,
             "software": f"koine/{__version__}",
         }
 
@@ -148,7 +161,10 @@ class Node:
         refs: list[AttachmentRef] | None = None,
         attach: list[Blob] | None = None,
     ) -> SendOutcome:
-        """Compile and send to one contact. `attach` blobs are pushed first (deduped)."""
+        """Compile and send to one contact (or an email address). `attach` blobs are
+        pushed first (deduped); over email they ride in the same message."""
+        if mail.is_email(to):  # addressed by email: it goes by email, Koine rides along
+            return self.send_email(to, text, thread=thread, attach=attach)
         c = self.contact(to)
         moved = sum(self.share(c.did, b) for b in attach or [])
         pkt = self.compile(text, thread=thread, auth=0)
@@ -209,8 +225,8 @@ class Node:
     def share(self, to: str, blob: Blob) -> int:
         """Push a blob to a contact unless they already have it. Returns wire bytes moved."""
         c = self.contact(to)
-        if self.store.blob_sent(blob.hex, c.did):
-            return 0
+        if self.store.blob_sent(blob.hex, c.did) or c.endpoint.startswith("mailto:"):
+            return 0  # email contacts get blobs attached to the next email
         wire = blobs.seal(self.identity, c.ed_pub, blob)
         res = self.transport.send_blob(c.endpoint, wire)
         if not res.ok:
@@ -260,25 +276,39 @@ class Node:
 
     def send_packet(self, c: Contact, pkt: SemanticPacket, status: str,
                     english: tuple[str, str] | None = None,
-                    blob_bytes: int = 0) -> SendOutcome:  # fmt: skip
-        """`english` = (subject, body) of the equivalent email; template-rendered if None."""
+                    blob_bytes: int = 0, via: str | None = None) -> SendOutcome:  # fmt: skip
+        """`english` = (subject, body) of the equivalent email; template-rendered if None.
+        `via="mail"` (or a `mailto:` endpoint) delivers by email with the packet attached."""
         if pkt.emb is None:
             pkt.emb, pkt.emb_id = self.space.encode(pkt.embed_input()), self.space.emb_id
         env = build_envelope(self.identity, c.ed_pub, pkt, postage_bits=self.config.postage_bits)
         wire = env.encode()
         pid = packet_id(wire).hex()
+        by_mail = via == "mail" or c.endpoint.startswith("mailto:")
+        if by_mail and english is None:  # a human reads this one: render properly
+            r = render_packet(pkt, self.provider, self.config.name, c.name)
+            english = (r.subject, r.body)
         subject, body = english or split_email(template_render(pkt, self.config.name, c.name))
         english_bytes = len(body.encode())
         ewire = email_wire_bytes(subject, body, self.config.name, c.name,
                                  attachments=self._attachments(pkt))  # fmt: skip
-        res = self.transport.send(c.endpoint, wire)
+        if by_mail:
+            res, moved = self._deliver_mail(c, wire, pkt, pid, (subject, body))
+            blob_bytes += moved
+        else:
+            res = self.transport.send(c.endpoint, wire)
+            if not res.ok and c.email and self.mailbox and self.config.mail_fallback:
+                log.info("direct delivery to %s failed; falling back to email", c.name)
+                res, moved = self._deliver_mail(c, wire, pkt, pid, (subject, body))
+                blob_bytes += moved
+                by_mail = res.ok
         final = status if res.ok else "failed"
         self.store.add_packet(
             id=pid, direction="out", peer=c.did, thread=pkt.thread.hex(),
             reply_to=pkt.reply_to.hex() if pkt.reply_to else None, ts=env.ts,
             intent=pkt.intent_name, status=final, wire=wire, wire_bytes=len(wire),
             english_bytes=english_bytes, email_wire_bytes=ewire, payload=_json(packet_to_json(pkt)),
-            blob_bytes=blob_bytes,
+            blob_bytes=blob_bytes, via="mail" if by_mail else "direct",
         )  # fmt: skip
         log.info("out %s -> %s %s %dB %s", pid[:8], c.name, pkt.intent_name, len(wire), final)
         if res.ok and pkt.intent == Intent.accept:
@@ -293,9 +323,10 @@ class Node:
         return SendOutcome(pid, final, len(wire), english_bytes, ewire, res, pkt, blob_bytes)
 
     # --- inbound ---------------------------------------------------------
-    def receive(self, wire: bytes) -> dict[str, Any]:
+    def receive(self, wire: bytes, via: str = "direct") -> dict[str, Any]:
         """Verify, gate, decode, route and persist. Fast path: no LLM calls."""
-        d = interpret(self, wire)
+        window = self.config.mail_window_ms if via == "mail" else None
+        d = interpret(self, wire, window_ms=window)
         g = d.pkt.group
         if (
             g is not None
@@ -311,7 +342,7 @@ class Node:
             reply_to=d.pkt.reply_to.hex() if d.pkt.reply_to else None, ts=d.env.ts,
             intent=d.pkt.intent_name, status=status, route=dec.handler, score=dec.score,
             fallback=int(dec.fallback), wire=wire, wire_bytes=len(wire),
-            payload=_json(packet_to_json(d.pkt)), note=dec.reason,
+            payload=_json(packet_to_json(d.pkt)), note=dec.reason, via=via,
         )  # fmt: skip
         log.info("in %s from %s -> %s (%s)", d.id[:8], d.sender_name, dec.handler, status)
         return {
@@ -348,7 +379,7 @@ class Node:
         notes = [row["note"] or "", result.note]
         if contact is not None:
             for draft in result.drafts:
-                notes.append(self._apply_policy(contact, draft, pid))
+                notes.append(self._apply_policy(contact, draft, pid, via=row["via"]))
         r = render_packet(pkt, self.provider, d.sender_name, self.config.name)
         body = r.body + self._refs_note(pkt)
         self.store.add_inbox(
@@ -361,12 +392,15 @@ class Node:
                                  email_wire_bytes=email_wire_bytes(r.subject, r.body, d.sender_name,
                                                                    self.config.name))  # fmt: skip
 
-    def _apply_policy(self, c: Contact, draft: Draft, in_reply_to: str) -> str:
+    def _apply_policy(
+        self, c: Contact, draft: Draft, in_reply_to: str, via: str | None = None
+    ) -> str:
+        """Replies go back on the carrier the message arrived on (email stays email)."""
         a = self.config.autonomy
         auto = c.trusted and (a == 2 or (a == 1 and draft.risk == "low"))
         if auto:
             draft.pkt.auth = 2
-            out = self.send_packet(c, draft.pkt, status="auto-sent")
+            out = self.send_packet(c, draft.pkt, status="auto-sent", via=via)
             return f"auto-sent {draft.pkt.intent_name} {out.packet_id[:8]} ({draft.reason})"
         draft.pkt.auth = 0
         did = uuid.uuid4().hex[:12]
@@ -385,10 +419,183 @@ class Node:
             raise KeyError("draft peer is no longer a contact")
         pkt = packet_from_json(_unjson(row["payload"]))
         pkt.auth = 0
-        out = self.send_packet(c, pkt, status="sent")
+        orig = self.store.packet(row["in_reply_to"]) if row["in_reply_to"] else None
+        out = self.send_packet(c, pkt, status="sent", via=orig["via"] if orig else None)
         self.store.update_draft(row["id"], status="sent" if out.result.ok else "failed",
                                 sent_packet=out.packet_id)  # fmt: skip
         return out
+
+    # --- email -----------------------------------------------------------
+    def _mailbox(self) -> Mailbox:
+        if self.mailbox is None:
+            raise MailError(self._mail_error or "email is not set up; run `koine mail setup`")
+        return self.mailbox
+
+    def _public_endpoint(self) -> str:
+        """Advertise the endpoint only if others can reach it (not loopback)."""
+        ep = self.config.endpoint
+        host = ep.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].strip("[]")
+        if host in ("localhost", "0.0.0.0", "::1") or host.startswith("127."):
+            return ""
+        return ep
+
+    def _deliver_mail(
+        self, c: Contact, wire: bytes, pkt: SemanticPacket, pid: str, english: tuple[str, str]
+    ) -> tuple[SendResult, int]:
+        try:
+            mb = self._mailbox()
+        except MailError as e:
+            return SendResult(False, 0, {"error": str(e), "via": "mail"}), 0
+        to = c.email or c.endpoint.removeprefix("mailto:")
+        blob_wires: list[tuple[str, bytes]] = []
+        for ref in pkt.refs:  # context the recipient doesn't have yet rides along, sealed
+            sha = ref.sha256.hex()
+            got = None if self.store.blob_sent(sha, c.did) else self.blob(sha)
+            if got is not None:
+                b = make_blob(got[1], got[0]["name"], got[0]["media"])
+                blob_wires.append((sha, blobs.seal(self.identity, c.ed_pub, b)))
+        msg = mail.compose(
+            self.identity, self.config.name, mb.address, to, english[0], english[1],
+            endpoint=self._public_endpoint(), wire=wire, blob_wires=blob_wires,
+            msg_id=mail.message_id(pid, mb.address),
+            in_reply_to=mail.message_id(pkt.reply_to.hex(), to) if pkt.reply_to else None,
+            footer=self.config.mail_footer,
+        )  # fmt: skip
+        try:
+            mb.send(msg)
+        except MailError as e:
+            return SendResult(False, 0, {"error": str(e), "via": "mail"}), 0
+        for sha, _ in blob_wires:
+            self.store.mark_blob_sent(sha, c.did)
+        self.store.add_mail_out(to, pid, english[0])
+        log.info("mail %s -> %s %dB packet", pid[:8], c.name, len(wire))
+        return SendResult(True, 250, {"via": "mail"}), sum(len(w) for _, w in blob_wires)
+
+    def send_email(
+        self,
+        to: str,
+        text: str,
+        subject: str | None = None,
+        thread: bytes | None = None,
+        attach: list[Blob] | None = None,
+    ) -> SendOutcome:
+        """Email `to`. Koine recipients (key known) get the sealed packet attached; anyone
+        else gets a normal email whose signed header introduces this node."""
+        to = mail.norm_addr(to)
+        mb = self._mailbox()
+        pkt = self.compile(text, thread=thread, auth=0)
+        pkt.refs = [b.ref() for b in attach or []]
+        subject = subject or subject_for(pkt)
+        c = self.store.contact_by_email(to) or self._promote_mail_peer(to)
+        if c is not None:
+            return self.send_packet(c, pkt, "sent", english=(subject, text), via="mail")
+        files = [(b.name, b.media, b.data) for b in attach or []]
+        msg = mail.compose(
+            self.identity, self.config.name, mb.address, to, subject, text,
+            endpoint=self._public_endpoint(), files=files, footer=self.config.mail_footer,
+        )  # fmt: skip
+        try:
+            mb.send(msg)
+        except MailError as e:
+            res = SendResult(False, 0, {"error": str(e), "via": "mail"})
+        else:
+            res = SendResult(True, 250, {"via": "mail", "first_contact": True})
+            self.store.add_mail_out(to, None, subject)
+        raw = msg.as_bytes()
+        log.info("mail first contact -> %s %s", to.split("@")[-1], "ok" if res.ok else "failed")
+        return SendOutcome("", "emailed" if res.ok else "failed", 0, len(text.encode()),
+                           len(raw), res, pkt)  # fmt: skip
+
+    def _promote_mail_peer(self, addr: str) -> Contact | None:
+        """You email someone whose node introduced itself: they become a contact."""
+        row = self.store.mail_peer(addr)
+        if row is None or row["conflict"]:
+            return None
+        c = self.store.contact_by_ref(row["did"])
+        if c is None:
+            c = self.add_contact(row["did"], f"mailto:{addr}", row["name"] or addr)
+        self.store.set_contact_email(c.did, addr)
+        return self.store.contact_by_ref(c.did)
+
+    def ingest_email(self, raw: bytes, key: str | None = None) -> dict[str, Any]:
+        """Process one received email: learn the sender's key, then any sealed parts."""
+        inb = mail.parse(raw)
+        key = key or inb.message_id or packet_id(raw).hex()
+        if self.store.mail_seen(key):
+            return {"key": key, "skipped": "already processed"}
+        out: dict[str, Any] = {"key": key, "from": inb.from_addr, "peer": None,
+                               "packets": [], "blobs": []}  # fmt: skip
+        if inb.peer is not None:
+            out["peer"] = self._learn_mail_peer(inb.peer, inb.from_name)
+        for bw in inb.blobs:
+            try:
+                out["blobs"].append(self.receive_blob(bw))
+            except BlobError as e:
+                out["blobs"].append({"error": e.reason, "status": e.status})
+        for w in inb.packets:
+            try:
+                res = self.receive(w, via="mail")
+            except Rejected as e:
+                out["packets"].append({"error": e.reason, "status": e.status})
+                continue
+            self.dispatch(res["id"])
+            out["packets"].append(res)
+        self.store.mark_mail_seen(key)
+        return out
+
+    def _learn_mail_peer(self, peer: mail.MailPeer, name: str) -> dict[str, Any]:
+        conflict = self.store.put_mail_peer(peer.addr, peer.did, peer.endpoint, name)
+        if conflict:
+            log.warning("mail key conflict: %s", conflict)
+            return {"did": peer.did, "conflict": conflict}
+        pub = PublicIdentity.from_did(peer.did)
+        c = self.store.contact_by_pub(pub.ed_pub)
+        if c is not None:
+            if not c.email:
+                self.store.set_contact_email(c.did, peer.addr)
+            if peer.endpoint and c.endpoint != peer.endpoint:  # signed by their key
+                self.store.set_endpoint(c.did, peer.endpoint)
+            return {"did": peer.did, "contact": c.name}
+        if self.store.emailed(peer.addr):  # you wrote to them first: a correspondent
+            c = self._promote_mail_peer(peer.addr)
+            if c is not None and peer.endpoint:
+                self.store.set_endpoint(c.did, peer.endpoint)
+            return {"did": peer.did, "contact": c.name if c else None, "added": True}
+        return {"did": peer.did, "contact": None}
+
+    def sync_mail(self) -> list[dict[str, Any]]:
+        mb = self._mailbox()
+        results = []
+        for mid, raw in mb.fetch(seen=lambda m: self.store.mail_seen(f"{mb.provider}:{m}")):
+            key = f"{mb.provider}:{mid}"
+            if self.store.mail_seen(key):
+                continue
+            try:
+                results.append(self.ingest_email(raw, key=key))
+            except MailError as e:
+                self.store.mark_mail_seen(key)
+                results.append({"key": key, "error": str(e)})
+        return results
+
+    def start_mail_poller(self, interval_s: int | None = None) -> threading.Thread | None:
+        interval = self.config.mail_poll_s if interval_s is None else interval_s
+        if self.mailbox is None or interval <= 0:
+            return None
+        stop = threading.Event()
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    for r in self.sync_mail():
+                        log.info("mail in %s: %d packet(s)", r.get("from", "?").split("@")[-1],
+                                 len(r.get("packets", [])))  # fmt: skip
+                except Exception as e:  # noqa: BLE001 - keep polling
+                    log.warning("mail sync failed: %s", type(e).__name__)
+
+        t = threading.Thread(target=loop, name="koine-mail", daemon=True)
+        t.stop = stop  # type: ignore[attr-defined]
+        t.start()
+        return t
 
     # --- reporting -------------------------------------------------------
     def stats(self) -> dict[str, Any]:
@@ -436,8 +643,36 @@ def _unjson(s: str) -> Any:
 
 
 # --- HTTP daemon ---------------------------------------------------------
-def create_app(node: Node) -> FastAPI:
-    app = FastAPI(title="koine node", version=__version__, docs_url=None, redoc_url=None)
+def _mcp_mount(node: Node) -> tuple[Any, Any] | None:
+    """Remote MCP at /mcp when the owner created a token (`koine mcp-token`)."""
+    from .mcp_server import load_token
+
+    token = load_token(node.home)
+    if not token:
+        return None
+    try:
+        from .mcp_server import owner_http_app
+
+        return owner_http_app(node, token)
+    except ImportError:
+        log.warning("mcp.token exists but the mcp extra is not installed; /mcp disabled")
+        return None
+
+
+def create_app(node: Node, mcp: bool = True) -> FastAPI:
+    mounted = _mcp_mount(node) if mcp else None
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> Any:
+        if mounted is None:
+            yield
+            return
+        async with mounted[1].session_manager.run():
+            yield
+
+    app = FastAPI(
+        title="koine node", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
 
     @app.post("/koine/v1/inbox")
     async def inbox(request: Request, bg: BackgroundTasks) -> JSONResponse:
@@ -516,6 +751,8 @@ def create_app(node: Node) -> FastAPI:
 
     @app.get("/koine/v1/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "did": node.did}
+        return {"ok": True, "did": node.did, "mcp": mounted is not None}
 
+    if mounted is not None:
+        app.mount("/", mounted[0])  # after every route above: it only serves /mcp
     return app

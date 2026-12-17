@@ -1,15 +1,20 @@
 """MCP server: lets Claude Code (or any MCP client) talk Koine with the node's identity.
 
-Run with `koine mcp` (stdio). Sends go out with this node's key; receiving stays with
-`koine serve`. Both processes share the node's SQLite store safely (WAL).
-
-Claude Code:  claude mcp add koine -- koine --home ~/.koine mcp
+Local (stdio):  claude mcp add koine -- koine --home ~/.koine mcp
+Remote (HTTP):  `koine mcp-token` once, then `koine serve` exposes /mcp behind that bearer
+                token: claude mcp add --transport http koine https://<node>/mcp \
+                         --header "Authorization: Bearer <token>"
+Sends go out with this node's key. The stdio server and `koine serve` share the node's
+SQLite store safely (WAL).
 """
 
 from __future__ import annotations
 
 import functools
+import hmac
 import json
+import os
+import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -20,15 +25,28 @@ if TYPE_CHECKING:
 INSTRUCTIONS = """Koine is a compact, signed and encrypted messaging protocol between agents.
 Use it to coordinate with other people's agents (teammates, vendors) instead of email.
 - koine_send: write plain English; the node compiles it into typed facts (dates, money,
-  ids, paths) plus a short gist. Address a contact by name or a group as @name. Reuse a
-  thread id to continue a conversation.
+  ids, paths) plus a short gist. Address a contact by name, a group as @name, or anyone by
+  email address: Koine users get the sealed packet attached, everyone else gets a normal
+  email (write `text` as the email itself). Reuse a thread id to continue a conversation.
+- koine_check_mail: pull new Koine email now (the node also syncs on its own).
 - Large context (plans, diffs, specs): koine_put_context once, then pass its sha256 in
   `context` on later sends. Peers get each blob once; later messages carry only its hash.
 - koine_inbox / koine_thread to read; koine_get_context to fetch a referenced blob.
 - Drafts the node prepared on its own need koine_approve before they are sent."""
 
 MAX_CONTEXT_RETURN = 256 * 1024
+TOKEN_FILE = "mcp.token"
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+class _NodeProxy:
+    """Resolves the node per call: one server can serve many nodes (the hosted hub)."""
+
+    def __init__(self, resolve: Callable[[], Node]) -> None:
+        self._resolve = resolve
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
 
 
 def _expected_errors(fn: F) -> F:
@@ -38,6 +56,7 @@ def _expected_errors(fn: F) -> F:
     from .blobs import BlobError
     from .compiler import CompileError
     from .llm.base import LLMError
+    from .mail import MailError
 
     @functools.wraps(fn)
     def wrapper(*a: Any, **kw: Any) -> Any:
@@ -47,7 +66,7 @@ def _expected_errors(fn: F) -> F:
             raise ToolError(str(e.args[0]) if e.args else "not found") from None
         except BlobError as e:
             raise ToolError(f"context blob: {e.reason}") from None
-        except (ValueError, OSError, CompileError, LLMError) as e:
+        except (ValueError, OSError, CompileError, LLMError, MailError) as e:
             raise ToolError(str(e)) from None
 
     return wrapper  # type: ignore[return-value]
@@ -76,13 +95,20 @@ def _payload(row: Any) -> dict[str, Any]:
         return {}
 
 
-def build_server(node: Node) -> Any:
+def build_server(
+    node: Node | Callable[[], Node], *, local_files: bool = True, **server_kw: Any
+) -> Any:
+    """`node` may be a resolver (called per tool call). `local_files=False` for remote
+    servers: tools never read server paths. `server_kw` goes to MCPServer (auth)."""
     from mcp.server.mcpserver import MCPServer
     from mcp_types import ToolAnnotations
 
     from . import __version__
+    from .mail import is_email
 
-    srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS)
+    if callable(node):
+        node = _NodeProxy(node)  # type: ignore[assignment]
+    srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS, **server_kw)
     read = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
@@ -107,7 +133,13 @@ def build_server(node: Node) -> Any:
     def koine_contacts() -> list[dict[str, Any]]:
         """Known contacts (name, DID, trust level) and groups (@name with members)."""
         rows: list[dict[str, Any]] = [
-            {"name": c.name, "did": c.did, "trust": c.trust, "endpoint": c.endpoint}
+            {
+                "name": c.name,
+                "did": c.did,
+                "trust": c.trust,
+                "endpoint": c.endpoint,
+                "email": c.email,
+            }
             for c in node.store.contacts()
         ]
         for g in node.store.groups():
@@ -122,17 +154,40 @@ def build_server(node: Node) -> Any:
     @srv.tool(annotations=write)
     @_expected_errors
     def koine_send(
-        to: str, text: str, thread: str | None = None, context: list[str] | None = None
+        to: str,
+        text: str,
+        thread: str | None = None,
+        context: list[str] | None = None,
+        subject: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Send a message. `to`: contact name/DID or @group. `thread`: hex id to continue.
-        `context`: sha256s from koine_put_context to reference (pushed once per peer)."""
+        """Send a message. `to`: contact name/DID, @group, or an email address.
+        `thread`: hex id to continue. `context`: sha256s from koine_put_context (sent once
+        per peer). `subject`: email subject when `to` is an email address."""
         th = bytes.fromhex(thread) if thread else None
         attach = blobs_for(context)
         if to.startswith("@"):
             outs = node.send_group(to, text, thread=th, attach=attach)
+        elif is_email(to):
+            outs = [node.send_email(to, text, subject=subject, thread=th, attach=attach)]
         else:
             outs = [node.send_text(to, text, thread=th, attach=attach)]
         return _send_rows(outs)
+
+    @srv.tool(annotations=write)
+    @_expected_errors
+    def koine_check_mail() -> dict[str, Any]:
+        """Fetch new Koine email now: learns senders' keys and routes sealed messages."""
+        res = node.sync_mail()
+        return {
+            "emails": len(res),
+            "packets": sum(len(r.get("packets", [])) for r in res),
+            "new_contacts": [
+                r["peer"]["contact"] for r in res if r.get("peer") and r["peer"].get("added")
+            ],  # fmt: skip
+            "conflicts": [
+                r["peer"]["conflict"] for r in res if r.get("peer") and r["peer"].get("conflict")
+            ],  # fmt: skip
+        }
 
     @srv.tool(annotations=read)
     @_expected_errors
@@ -193,6 +248,8 @@ def build_server(node: Node) -> Any:
         contacts/@groups now. Returns its sha256 for `context` on koine_send."""
         if (content is None) == (path is None):
             raise ValueError("give exactly one of content or path")
+        if path is not None and not local_files:
+            raise ValueError("this server cannot read files; pass the text as `content`")
         if path is not None:
             p = Path(path).expanduser()
             data, name = p.read_bytes(), p.name
@@ -261,3 +318,61 @@ def build_server(node: Node) -> Any:
 
 def run(node: Node) -> None:
     build_server(node).run("stdio")
+
+
+# --- remote (streamable HTTP) -----------------------------------------------------
+def ensure_token(home: Path, rotate: bool = False) -> str:
+    """The node owner's bearer token for /mcp (mode 0600). Returned, never logged."""
+    path = Path(home) / TOKEN_FILE
+    if path.exists() and not rotate:
+        return path.read_text().strip()
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    os.chmod(path, 0o600)
+    return token
+
+
+def load_token(home: Path) -> str | None:
+    path = Path(home) / TOKEN_FILE
+    return path.read_text().strip() or None if path.exists() else None
+
+
+class StaticTokenVerifier:
+    """One bearer token, one owner (self-hosted nodes)."""
+
+    def __init__(self, token: str, subject: str) -> None:
+        self._token, self._subject = token, subject
+
+    async def verify_token(self, token: str) -> Any:
+        from mcp.server.auth.provider import AccessToken
+
+        if not hmac.compare_digest(token.encode(), self._token.encode()):
+            return None
+        return AccessToken(token=token, client_id="owner", scopes=[], subject=self._subject)
+
+
+def http_app(
+    node: Node | Callable[[], Node], path: str = "/mcp", **server_kw: Any
+) -> tuple[Any, Any]:
+    """(Starlette app serving MCP at `path`, MCPServer). Run `srv.session_manager.run()`
+    in the parent app's lifespan when mounting. Stateless JSON: any number of workers."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    srv = build_server(node, local_files=False, **server_kw)
+    app = srv.streamable_http_app(
+        streamable_http_path=path,
+        stateless_http=True,
+        json_response=True,
+        # bearer auth guards every request; Host checks would break reverse proxies
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return app, srv
+
+
+def owner_http_app(node: Node, token: str) -> tuple[Any, Any]:
+    from mcp.server.auth.settings import AuthSettings
+
+    auth = AuthSettings(issuer_url=node.config.endpoint, resource_server_url=None)
+    return http_app(node, auth=auth, token_verifier=StaticTokenVerifier(token, node.did))

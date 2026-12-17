@@ -51,6 +51,15 @@ CREATE TABLE IF NOT EXISTS group_members (
 CREATE TABLE IF NOT EXISTS blob_peers (
   sha TEXT NOT NULL, peer TEXT NOT NULL, created_ms INTEGER, PRIMARY KEY (sha, peer)
 );
+CREATE TABLE IF NOT EXISTS mail_peers (
+  addr TEXT PRIMARY KEY, did TEXT NOT NULL, endpoint TEXT, name TEXT, conflict TEXT,
+  first_ms INTEGER, last_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS mail_seen (key TEXT PRIMARY KEY, created_ms INTEGER);
+CREATE TABLE IF NOT EXISTS mail_out (
+  addr TEXT NOT NULL, packet_id TEXT, subject TEXT, created_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS mail_out_addr ON mail_out(addr);
 """
 
 
@@ -65,6 +74,7 @@ class Contact:
     name: str
     endpoint: str
     trust: str  # trusted | known | blocked
+    email: str = ""
 
     @property
     def trusted(self) -> bool:
@@ -89,6 +99,11 @@ class Store:
             self._db.execute("ALTER TABLE packets ADD COLUMN email_wire_bytes INTEGER")
         if "blob_bytes" not in cols:
             self._db.execute("ALTER TABLE packets ADD COLUMN blob_bytes INTEGER DEFAULT 0")
+        if "via" not in cols:
+            self._db.execute("ALTER TABLE packets ADD COLUMN via TEXT")
+        ccols = {r[1] for r in self._db.execute("PRAGMA table_info(contacts)")}
+        if "email" not in ccols:
+            self._db.execute("ALTER TABLE contacts ADD COLUMN email TEXT")
 
     def _x(self, sql: str, args: tuple = ()) -> None:
         with self._lock:
@@ -177,19 +192,82 @@ class Store:
     def set_trust(self, did: str, trust: str) -> None:
         self._x("UPDATE contacts SET trust=? WHERE did=?", (trust, did))
 
+    def set_contact_email(self, did: str, email: str) -> None:
+        self._x("UPDATE contacts SET email=? WHERE did=?", (email.lower(), did))
+
+    def contact_by_email(self, addr: str) -> Contact | None:
+        r = self._one(
+            "SELECT * FROM contacts WHERE lower(email)=lower(?) ORDER BY added_ms LIMIT 1",
+            (addr.strip(),),
+        )
+        return self._contact(r)
+
     @staticmethod
     def _contact(r: sqlite3.Row | None) -> Contact | None:
         if r is None:
             return None
-        return Contact(r["did"], r["ed_pub"], r["name"], r["endpoint"], r["trust"])
+        return Contact(
+            r["did"], r["ed_pub"], r["name"], r["endpoint"], r["trust"], r["email"] or ""
+        )
 
     def contact_by_pub(self, ed_pub: bytes) -> Contact | None:
         return self._contact(self._one("SELECT * FROM contacts WHERE ed_pub=?", (ed_pub,)))
 
     def contact_by_ref(self, ref: str) -> Contact | None:
         ref = ref.removeprefix("koine:")
-        r = self._one("SELECT * FROM contacts WHERE did=? OR lower(name)=lower(?)", (ref, ref))
+        r = self._one(
+            "SELECT * FROM contacts WHERE did=? OR lower(name)=lower(?) OR lower(email)=lower(?)"
+            " ORDER BY (did=?) DESC, added_ms LIMIT 1",
+            (ref, ref, ref, ref),
+        )
         return self._contact(r)
+
+    # --- email -----------------------------------------------------------
+    def mail_peer(self, addr: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM mail_peers WHERE addr=?", (addr.lower(),))
+
+    def mail_peers(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM mail_peers ORDER BY last_ms DESC")
+
+    def put_mail_peer(self, addr: str, did: str, endpoint: str, name: str) -> str | None:
+        """Trust on first use: an address stays bound to its first DID. Returns a conflict
+        note (and keeps the old binding) when a different DID claims the address."""
+        addr, t = addr.lower(), now_ms()
+        with self._lock:
+            r = self._db.execute("SELECT did FROM mail_peers WHERE addr=?", (addr,)).fetchone()
+            if r is None:
+                self._db.execute(
+                    "INSERT INTO mail_peers(addr, did, endpoint, name, first_ms, last_ms)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (addr, did, endpoint, name, t, t),
+                )
+                return None
+            if r["did"] != did:
+                note = f"{addr} claimed by a different key {did[-8:]}; kept {r['did'][-8:]}"
+                self._db.execute(
+                    "UPDATE mail_peers SET conflict=?, last_ms=? WHERE addr=?", (note, t, addr)
+                )
+                return note
+            self._db.execute(
+                "UPDATE mail_peers SET endpoint=?, name=?, last_ms=? WHERE addr=?",
+                (endpoint, name, t, addr),
+            )
+            return None
+
+    def mail_seen(self, key: str) -> bool:
+        return self._one("SELECT 1 FROM mail_seen WHERE key=?", (key,)) is not None
+
+    def mark_mail_seen(self, key: str) -> None:
+        self._x("INSERT OR IGNORE INTO mail_seen(key, created_ms) VALUES (?,?)", (key, now_ms()))
+
+    def add_mail_out(self, addr: str, packet_id: str | None, subject: str) -> None:
+        self._x(
+            "INSERT INTO mail_out(addr, packet_id, subject, created_ms) VALUES (?,?,?,?)",
+            (addr.lower(), packet_id, subject, now_ms()),
+        )
+
+    def emailed(self, addr: str) -> bool:
+        return self._one("SELECT 1 FROM mail_out WHERE addr=? LIMIT 1", (addr.lower(),)) is not None
 
     def contacts(self) -> list[Contact]:
         rows = self._all("SELECT * FROM contacts ORDER BY added_ms")

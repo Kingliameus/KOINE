@@ -20,7 +20,7 @@ jobs:
         run: |
           v=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           test "v$v" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v$v"; exit 1; }
-      - run: uv sync --locked --extra anthropic --extra mcp
+      - run: uv sync --locked --extra anthropic --extra mcp --extra hub
       - run: uv run ruff check .
       - run: uv run pytest -q
         env:

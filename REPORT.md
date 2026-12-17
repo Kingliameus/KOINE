@@ -138,6 +138,23 @@ Built after the M2 report, on request. Token/Solana (§12), alignment (M4) and m
 
 That ratio grows with plan size and thread length. Single messages without context stay around 2.4×.
 
+## 0.4.0: email, remote connector, hosted hub
+
+Built on request so non-developers can use Koine from Claude or ChatGPT with their own email.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Koine over email | Built | `tests/test_mail.py` (17): signed header, first contact → sealed upgrade, scheduler replies by email with `In-Reply-To`, blobs ride once, replay → 409, spoofed key flagged, 7-day window, fallback when direct fails; IMAP/SMTP, Gmail and Graph against fakes. **Not yet run against a live mailbox** |
+| Remote MCP (`/mcp` on `koine serve`) | Built | `tests/test_mcp_http.py`: a real MCP client over streamable HTTP against uvicorn; 401 without the token; path reads refused |
+| Hosted hub | Built | `tests/test_hub.py` (16) with a fake Google/Microsoft IdP: login → node provisioned, scope declined → email off, nonce/key/state/cookie rejections, open redirect, domain allowlist, full connector OAuth (register → authorize → consent → token → tools), code replay, refresh rotation, revocation, tenant isolation over HTTP, Gmail send + token refresh + revoked refresh, account deletion. **Not yet run against real Google/Microsoft apps** (needs the owner's client IDs) |
+
+Hub deviations and limits:
+- Tokens bind to the hub's `/mcp` whatever `resource` the client asks for (it is the only resource).
+- The MCP SDK's revocation form requires a `client_secret` field even for public clients.
+- Microsoft has no per-token revoke; account deletion revokes Google grants only.
+- Gmail's `gmail.readonly` is a restricted scope: public launch needs Google verification and a security assessment (`DEPLOY.md`).
+- One process, SQLite: per-user nodes live in an LRU (256), mail sync runs sequentially.
+
 ## Spec deviations
 
 1. **Default embedder** is `koine-hash-v1` (emb_id 900, offline). Nomic is opt-in (`uv sync --extra nomic`, `KOINE_EMBEDDER=nomic`). It is pinned to revision `e9b6763023c676ca8431644204f50c2b100d9aab`, but the real model has **not been run**.
@@ -158,6 +175,7 @@ That ratio grows with plan size and thread length. Single messages without conte
 
 ## Known limits
 
+- Email and the hub are tested against fakes, not live Gmail/Outlook/IdPs.
 - The Anthropic and Ollama providers have not been run against live services. Gate 2 is still measured with the MockProvider (circular: its extractor wrote the corpus annotations).
 - Blobs are stored in plaintext at rest (0600, in a 0700 dir), like the SQLite store. There is no garbage collection yet.
 - Group membership is visible to every member (by design, for reply-all).
