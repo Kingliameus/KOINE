@@ -218,6 +218,21 @@ class HubDB:
             self._x("DELETE FROM oauth_tokens WHERE hash=? AND kind=?", (token_hash(token), kind))
         )
 
+    def user_clients(self, uid: str) -> list[tuple[str, str]]:
+        """(client_id, client info JSON) for apps holding a live token for this user."""
+        return [
+            (r[0], r[1])
+            for r in self._all(
+                "SELECT DISTINCT t.client_id, c.info FROM oauth_tokens t"
+                " JOIN oauth_clients c ON c.client_id = t.client_id"
+                " WHERE t.user_id=? AND t.expires_ms >= ?",
+                (uid, now_ms()),
+            )
+        ]
+
+    def revoke_client(self, uid: str, client_id: str) -> None:
+        self._x("DELETE FROM oauth_tokens WHERE user_id=? AND client_id=?", (uid, client_id))
+
     def revoke_grant(self, grant_id: str) -> None:
         self._x("DELETE FROM oauth_tokens WHERE grant_id=?", (grant_id,))
 

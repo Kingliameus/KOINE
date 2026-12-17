@@ -52,6 +52,7 @@ class NodeConfig:
     route_threshold: float = 0.55
     mail_window_ms: int = 7 * 24 * 3600 * 1000  # email is store-and-forward
     mail_footer: bool = True
+    mail_footer_link: str = ""  # signup link in the footer (the hub sets its own)
     mail_poll_s: int = 60  # `koine serve` syncs the mailbox this often (0 = off)
     mail_fallback: bool = True  # email a contact when direct delivery fails
     extra: dict = field(default_factory=dict)

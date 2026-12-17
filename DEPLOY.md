@@ -91,6 +91,10 @@ One service, many users. Each user signs in with Google or Microsoft and gets th
 (own key) at `https://<hub>/u/<id>`, Gmail or Outlook as the mailbox, and one connector URL
 `https://<hub>/mcp` that Claude and ChatGPT add by URL (OAuth 2.1, dynamic client registration).
 
+Signup is the connect step: a user pastes `https://<hub>/mcp` into Claude, clicks Connect, then
+*Continue with Google*. The account, node and mailbox are created and Claude is approved in the
+same pass. Emails sent through the hub end with `Get it in one click: https://<hub>/?from=mail`.
+
 ```bash
 cp deploy/hub/.env.example deploy/hub/.env      # domain, operator, sign-in apps, LLM key
 docker compose -f deploy/hub/docker-compose.yml up -d

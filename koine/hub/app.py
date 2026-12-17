@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import logging
+import secrets
 import time
 from html import escape
 from typing import Any
@@ -42,7 +43,13 @@ log = logging.getLogger("koine.hub")
 SESSION, LOGIN = "koine_session", "koine_login"
 SESSION_TTL_S = 30 * 24 * 3600
 LOGIN_TTL_S = 600
+PRE = "koine_pre"  # binds a connect page to the browser that saw it
 EXPIRED = "<h1>This request expired</h1><p>Start again from your app.</p>"
+MAIL_NOTE = (
+    "<p class=small>Google or Microsoft will ask to let Koine send and read mail, so your "
+    "assistant can write from your own address. Only Koine messages are read. You can say no "
+    "and still use the connector.</p>"
+)
 
 
 def _b64u(b: bytes) -> str:
@@ -100,8 +107,8 @@ code,.mono{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:
 .copy{display:flex;gap:8px}.copy input{flex:1;min-width:0;padding:10px;border:1px solid
 var(--line);border-radius:8px;background:none;color:inherit;font:13px ui-monospace,monospace}
 .copy button{width:auto;margin:0}ol{padding-left:20px}li{margin:6px 0}a{color:inherit}
-footer{margin-top:56px;font-size:14px;color:var(--mute)}.row{display:flex;
-justify-content:space-between;gap:12px;align-items:baseline}"""
+summary{cursor:pointer;margin:12px 0}footer{margin-top:56px;font-size:14px;color:var(--mute)}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}"""
 
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -180,6 +187,12 @@ class Hub:
         return f"<input type=hidden name=csrf value='{tok}'>"
 
     # --- pages -------------------------------------------------------------------
+    def _signin(self, query: str = "") -> str:
+        return "".join(
+            f"<a class=btn href='/login/{n}{query}'>Continue with {escape(i.label)}</a>"
+            for n, i in self.oidc.idps.items()
+        )
+
     def home(self, request: Request) -> Response:
         nxt = safe_next(request.query_params.get("next"))
         if self.user(request) is not None:
@@ -187,25 +200,22 @@ class Hub:
         if not self.oidc.idps:
             return page("Koine", "<h1>Koine</h1><p>No sign-in provider is configured.</p>", 503)
         q = "" if nxt == "/app" else f"?next={quote(nxt, safe='')}"
-        buttons = "".join(
-            f"<a class=btn href='/login/{n}{q}'>Continue with {escape(i.label)}</a>"
-            for n, i in self.oidc.idps.items()
-        )
-        note = (
-            "<p class=small>You'll also be asked to let Koine send and read mail, so your "
-            "assistant can message people from your own address. You can say no and still "
-            "use the connector.</p>"
-        )
-        deleted = (
-            "<p class=card>Your account was deleted.</p>"
-            if "deleted" in request.query_params
-            else ""
-        )
+        notes = {
+            "deleted": "Your account was deleted.",
+            "mail": "You got an email written with Koine. Get it for your own AI assistant: "
+            "sign in once and you're set.",
+        }
+        key = "deleted" if "deleted" in request.query_params else request.query_params.get("from")
+        note = f"<p class=card>{notes[key]}</p>" if key in notes else ""
         return page(
             "Koine",
-            f"{deleted}<h1>Koine</h1><p class=mute>Messages between AI assistants: exact, signed "
-            f"and private. Your assistant writes plain English; the other side's assistant "
-            f"reads the same facts, not a guess.</p><h2>Get started</h2>{buttons}{note}",
+            f"{note}<h1>Koine</h1><p class=mute>Let your AI assistant email people exactly. "
+            "It writes plain English; the other person's assistant reads the same facts, "
+            "not a guess.</p><h2>Use Claude or ChatGPT?</h2><p>Add this as a connector. "
+            "You sign in once and Koine works from your email.</p>"
+            f"{copybox(self.cfg.mcp_url)}<p class='small mute'>Claude: Settings → Connectors "
+            "→ Add custom connector. ChatGPT: developer mode → add a connector.</p>"
+            f"<h2>Or start here</h2>{self._signin(q)}{MAIL_NOTE}",
         )
 
     def login(self, request: Request) -> Response:
@@ -214,10 +224,16 @@ class Hub:
         if idp is None:
             return page("Not found", "<h1>Unknown sign-in provider</h1>", 404)
         url, st = self.oidc.start(idp, f"{self.cfg.base_url}/callback/{name}")
-        nxt = safe_next(request.query_params.get("next"))
+        data = {**st, "idp": name, "next": safe_next(request.query_params.get("next"))}
+        rid = request.query_params.get("consent", "")
+        if rid:  # signing in from a connect page: approve that app once signed in
+            data["next"] = f"/oauth/consent?req={quote(rid, safe='')}"
+            pre = request.cookies.get(PRE, "")
+            t = request.query_params.get("t", "")
+            if pre and hmac.compare_digest(self.signer.csrf(pre, "consent:" + rid), t):
+                data["approve"] = rid  # only from this browser's own connect page
         resp = RedirectResponse(url, 303)
-        self._cookie(resp, LOGIN, self.signer.sign("login", {**st, "idp": name, "next": nxt},
-                                                   LOGIN_TTL_S), LOGIN_TTL_S)  # fmt: skip
+        self._cookie(resp, LOGIN, self.signer.sign("login", data, LOGIN_TTL_S), LOGIN_TTL_S)
         return resp
 
     def callback(self, request: Request) -> Response:
@@ -247,7 +263,14 @@ class Hub:
         self.tenants.provision(uid, who.name)
         self.tenants.evict(uid)  # mailbox state may have changed
         log.info("hub login: %s account (%s)", idp.label, "new" if created else "returning")
-        resp = RedirectResponse(safe_next(st.get("next")), 303)
+        target = safe_next(st.get("next"))
+        if st.get("approve"):
+            url = self.oauth.approve(str(st["approve"]), uid)
+            if url is not None:
+                log.info("hub: MCP client authorised at sign-in")
+                target = url
+        resp = RedirectResponse(target, 303)
+        resp.delete_cookie(PRE, path="/")
         self._cookie(resp, SESSION, self.signer.sign("session", {"uid": uid}, SESSION_TTL_S),
                      SESSION_TTL_S)  # fmt: skip
         resp.delete_cookie(LOGIN, path="/")
@@ -263,24 +286,42 @@ class Hub:
         if user is None:
             return RedirectResponse("/", 303)
         node = self.tenants.node(user["id"])
-        label = self.oidc.idps[user["idp"]].label if user["idp"] in self.oidc.idps else ""
-        provider = {"google": "Gmail", "microsoft": "Outlook"}.get(user["idp"], label)
+        provider = {"google": "Gmail", "microsoft": "Outlook"}.get(user["idp"], "email")
+        apps = [
+            (cid, (json.loads(info).get("client_name") or "An app")[:80])
+            for cid, info in self.db.user_clients(user["id"])
+        ]
+        done, todo = "<b>✓</b>", "<b class=mute>○</b>"
         mail = (
-            f"<p>Email: <b>{escape(user['email'])}</b> via {provider}. Koine mail is sent "
-            f"from this address and replies are picked up automatically.</p>"
+            f"{done} Email on: Koine mail goes out from {escape(user['email'])} ({provider}) "
+            "and replies come back by themselves."
             if user["mail"]
-            else f"<p>Email is off. <a href='/login/{escape(user['idp'])}'>Sign in again</a> "
-            f"and allow {provider} access to send and receive Koine email.</p>"
+            else f"{todo} Email off. <a href='/login/{escape(user['idp'])}'>Turn it on</a>: "
+            f"sign in again and allow {provider} access."
+        )
+        connected = (
+            "".join(
+                f"<div class=row><span>{done} Connected: {escape(name)}</span>"
+                f"<form method=post action='/app/disconnect'>{self._form(request, 'disconnect')}"
+                f"<input type=hidden name=client value='{escape(cid)}'>"
+                f"<button class='btn ghost inline'>Disconnect</button></form></div>"
+                for cid, name in apps
+            )
+            or f"<p>{todo} Connect your AI assistant (below).</p>"
         )
         url = self.cfg.mcp_url
-        connect = (
+        howto = (
             f"{copybox(url)}<ol class=small>"
             "<li><b>Claude</b>: Settings → Connectors → Add custom connector → paste the URL "
             "→ Connect.</li>"
             "<li><b>ChatGPT</b>: turn on developer mode, add a connector with this URL.</li>"
             f"<li><b>Claude Code</b>: <code>claude mcp add --transport http koine "
-            f"{escape(url)}</code></li></ol><p class=small>Then just ask: “message "
-            "sam@example.com that the launch moved to Friday”.</p>"
+            f"{escape(url)}</code></li></ol>"
+        )
+        connect = (
+            f"<details><summary class=small>Connect another app</summary>{howto}</details>"
+            if apps
+            else f"<h2>Connect your AI</h2>{howto}"
         )
         inbox = node.store.inbox()[-10:][::-1]
         rows = (
@@ -304,15 +345,24 @@ class Hub:
         return page(
             "Koine",
             f"<div class=row><h1>Koine</h1><a class=small href='/logout'>Sign out</a></div>"
-            f"<p class=mute>Signed in as {escape(user['email'])}</p>"
-            f"<h2>Connect your AI</h2>{connect}<h2>Your Koine address</h2>{mail}"
-            f"<p class=small>Agents can also reach you directly at</p>"
-            f"{copybox(node.config.endpoint)}<p class='small mute mono'>{escape(node.did)}</p>"
+            f"<p>{done} Signed in as {escape(user['email'])}</p><p>{mail}</p>{connected}"
+            f"{connect}<p class=small>Then just ask your assistant: “email sam@example.com "
+            "that the launch moved to Friday”.</p>"
             f"{approvals}<h2>Recent messages</h2>{rows}"
-            f"<h2>Account</h2><form method=post action='/app/delete' onsubmit=\"return confirm("
+            f"<h2>Advanced</h2><p class=small>Agents can also reach you directly at</p>"
+            f"{copybox(node.config.endpoint)}<p class='small mute mono'>{escape(node.did)}</p>"
+            f"<form method=post action='/app/delete' onsubmit=\"return confirm("
             f"'Delete your Koine account, keys and messages?')\">{self._form(request, 'delete')}"
             f"<button class='btn ghost'>Delete account</button></form>",
         )
+
+    async def disconnect(self, request: Request) -> Response:
+        user = self.user(request)
+        form = await request.form()
+        if user is None or not self.csrf_ok(request, "disconnect", str(form.get("csrf", ""))):
+            return page("Error", "<h1>Session expired</h1><a href='/app'>Back</a>", 400)
+        self.db.revoke_client(user["id"], str(form.get("client", "")))
+        return RedirectResponse("/app", 303)
 
     @staticmethod
     def _peer(node: Any, ref: str) -> str:
@@ -353,9 +403,19 @@ class Hub:
         if got is None:
             return page("Expired", EXPIRED, 400)
         user = self.user(request)
-        if user is None:
-            return RedirectResponse(f"/?next={quote(f'/oauth/consent?req={rid}', safe='')}", 303)
         lab = client_label(got[0])
+        if user is None:  # one step: signing in here is the approval
+            pre = request.cookies.get(PRE) or secrets.token_urlsafe(16)
+            q = f"?consent={quote(rid, safe='')}&t={self.signer.csrf(pre, 'consent:' + rid)}"
+            resp = page(
+                "Connect",
+                f"<h1>Connect {escape(lab['name'])} to Koine</h1><p>Sign in to let "
+                f"{escape(lab['name'])} send and read Koine messages from your email.</p>"
+                f"<p class='small mute'>Returns to: {escape(lab['redirect'])}</p>"
+                f"{self._signin(q)}{MAIL_NOTE}",
+            )
+            self._cookie(resp, PRE, pre, LOGIN_TTL_S)
+            return resp
         return page(
             "Allow access",
             f"<h1>Allow {escape(lab['name'])}?</h1><p>It will be able to send and read Koine "
@@ -486,6 +546,7 @@ def create_hub_app(cfg: HubConfig, **hub_kw: Any) -> Starlette:
             Route("/app", hub.dashboard),
             Route("/app/approve", hub.approve, methods=["POST"]),
             Route("/app/delete", hub.delete, methods=["POST"]),
+            Route("/app/disconnect", hub.disconnect, methods=["POST"]),
             Route("/oauth/consent", hub.consent),
             Route("/oauth/consent", hub.consent_post, methods=["POST"]),
             Route("/privacy", hub.privacy),

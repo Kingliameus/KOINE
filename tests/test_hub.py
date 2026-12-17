@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import email
+import email.policy
 import hashlib
 import json
 import re
@@ -244,7 +246,7 @@ def test_google_login_provisions_node_and_mail(hub):
     assert (hub.cfg.data / "users" / uid / "node.key").stat().st_mode & 0o077 == 0
     assert type(node.mailbox).__name__ == "GmailMailbox"
     page = hub.get("/app").text
-    assert f"{BASE}/mcp" in page and "via Gmail" in page and node.did in page
+    assert f"{BASE}/mcp" in page and "(Gmail)" in page and node.did in page
     # tokens are sealed at rest
     raw = hub.hub.db._one("SELECT refresh, access FROM mail_tokens WHERE user_id=?", (uid,))
     assert b"ref-" not in raw["refresh"] and b"acc-" not in raw["access"]
@@ -265,7 +267,7 @@ def test_mail_scope_declined_still_signs_in(hub):
     user = hub.hub.db.user(uid_of(hub))
     assert user["mail"] == 0
     assert hub.hub.tenants.node(user["id"]).mailbox is None
-    assert "Email is off" in hub.get("/app").text
+    assert "Email off" in hub.get("/app").text
 
 
 @pytest.mark.parametrize(
@@ -348,8 +350,8 @@ def test_consent_requires_login_and_csrf(hub):
                     ).status_code == 400  # fmt: skip
     session = hub.cookies.get("koine_session")
     hub.cookies.clear()
-    r = hub.get(f"/oauth/consent?{q}")
-    assert r.status_code == 303 and r.headers["location"].startswith("/?next=")
+    r = hub.get(f"/oauth/consent?{q}")  # signed out: the connect page offers sign-in
+    assert r.status_code == 200 and "Connect X to Koine" in r.text and "claude.ai" in r.text
     hub.cookies.set("koine_session", session)
     page = hub.get(f"/oauth/consent?{q}").text
     csrf = re.search(r"name=csrf value='([^']+)'", page).group(1)
@@ -358,6 +360,82 @@ def test_consent_requires_login_and_csrf(hub):
     # a used request cannot be approved afterwards
     r = hub.post("/oauth/consent", data={"req": rid, "csrf": csrf, "decision": "allow"})
     assert r.status_code == 400
+
+
+def _start_connect(c: TestClient) -> dict:
+    """What Claude does after "Add custom connector": register + /authorize."""
+    cid = c.post("/register", json={
+        "redirect_uris": [CLAUDE_CB], "client_name": "Claude",
+        "token_endpoint_auth_method": "none",
+    }).json()["client_id"]  # fmt: skip
+    verifier = secrets.token_urlsafe(48)
+    r = c.get("/authorize", params={
+        "response_type": "code", "client_id": cid, "redirect_uri": CLAUDE_CB, "state": "s1",
+        "code_challenge": _b64u(hashlib.sha256(verifier.encode()).digest()),
+        "code_challenge_method": "S256",
+    })  # fmt: skip
+    loc = urlparse(r.headers["location"])
+    return {"cid": cid, "verifier": verifier, "consent": f"{loc.path}?{loc.query}",
+            "rid": parse_qs(loc.query)["req"][0]}  # fmt: skip
+
+
+def test_one_step_connect_from_claude(hub):
+    """Paste the URL in Claude → Continue with Google → back in Claude, connected."""
+    flow = _start_connect(hub)
+    page = hub.get(flow["consent"])
+    assert page.status_code == 200 and "Connect Claude to Koine" in page.text
+    link = re.search(r"href='(/login/google\?consent=[^']+)'", page.text).group(1)
+    r = hub.get(link.replace("&amp;", "&"))
+    back = hub.idp.grant(r.headers["location"], sub="new-user", email="new@example.com")
+    r = hub.get("/callback/google", params=back)
+    assert r.status_code == 303
+    dest = urlparse(r.headers["location"])
+    assert dest.netloc == "claude.ai", r.headers["location"]
+    q = {k: v[0] for k, v in parse_qs(dest.query).items()}
+    assert q["state"] == "s1"
+    tok = hub.post("/token", data={
+        "grant_type": "authorization_code", "code": q["code"], "redirect_uri": CLAUDE_CB,
+        "client_id": flow["cid"], "code_verifier": flow["verifier"],
+    })  # fmt: skip
+    assert tok.status_code == 200
+    who = result(call(hub, tok.json()["access_token"], "koine_whoami"))
+    user = hub.hub.db.user_by_login("google", "new-user")
+    assert who["did"] == hub.hub.tenants.node(user["id"]).did and user["mail"] == 1
+    # the dashboard shows the connection and can cut it
+    app = hub.get("/app").text
+    assert "Connected: Claude" in app
+    csrf = re.search(r"action='/app/disconnect'>.*?name=csrf value='([^']+)'", app, re.S)
+    r = hub.post("/app/disconnect", data={"csrf": csrf.group(1), "client": flow["cid"]})
+    assert r.status_code == 303
+    assert call(hub, tok.json()["access_token"], "koine_whoami").status_code == 401
+    assert "Connect your AI" in hub.get("/app").text
+
+
+def test_connect_link_from_elsewhere_still_asks(hub):
+    """A sign-in link carrying someone else's connect request never approves it silently."""
+    flow = _start_connect(hub)
+    hub.get(flow["consent"])  # the attacker's browser sees the page and its token
+    link = f"/login/google?consent={flow['rid']}"
+    hub.cookies.clear()  # the victim's browser: no connect-page cookie
+    for extra in ("", "&t=forged"):
+        r = hub.get(link + extra)
+        back = hub.idp.grant(r.headers["location"], sub="victim", email="v@example.com")
+        r = hub.get("/callback/google", params=back)
+        assert r.headers["location"] == f"/oauth/consent?req={flow['rid']}"
+        page = hub.get(r.headers["location"]).text
+        assert "Allow Claude?" in page  # an explicit click is still needed
+        hub.cookies.clear()
+
+
+def test_email_footer_invites_recipients(hub):
+    login(hub)
+    tok = mcp_token(hub)["access_token"]
+    result(call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "Hi Sam."}))
+    raw = base64.urlsafe_b64decode(hub.idp.gmail_sent[-1]["raw"] + "==")
+    body = email.message_from_bytes(raw, policy=email.policy.default).get_body(("plain",))
+    assert f"Get it in one click: {BASE}/?from=mail" in body.get_content()
+    hub.cookies.clear()
+    assert "You got an email written with Koine" in hub.get("/?from=mail").text
 
 
 def test_tenants_are_isolated(hub, tmp_path):

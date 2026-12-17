@@ -148,6 +148,10 @@ Built on request so non-developers can use Koine from Claude or ChatGPT with the
 | Remote MCP (`/mcp` on `koine serve`) | Built | `tests/test_mcp_http.py`: a real MCP client over streamable HTTP against uvicorn; 401 without the token; path reads refused |
 | Hosted hub | Built | `tests/test_hub.py` (16) with a fake Google/Microsoft IdP: login → node provisioned, scope declined → email off, nonce/key/state/cookie rejections, open redirect, domain allowlist, full connector OAuth (register → authorize → consent → token → tools), code replay, refresh rotation, revocation, tenant isolation over HTTP, Gmail send + token refresh + revoked refresh, account deletion. **Not yet run against real Google/Microsoft apps** (needs the owner's client IDs) |
 
+0.4.1: signup and connect are one pass (`test_one_step_connect_from_claude`); a sign-in link
+carrying another browser's connect request still requires *Allow*
+(`test_connect_link_from_elsewhere_still_asks`).
+
 Hub deviations and limits:
 - Tokens bind to the hub's `/mcp` whatever `resource` the client asks for (it is the only resource).
 - The MCP SDK's revocation form requires a `client_secret` field even for public clients.

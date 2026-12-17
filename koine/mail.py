@@ -48,6 +48,7 @@ MAIL_CONFIG = "mail.json"
 FOOTER = (
     "Sent with Koine, so AI assistants can read this exactly: https://github.com/Kingliameus/KOINE"
 )
+JOIN_FOOTER = "Sent with Koine, so AI assistants read it exactly.\nGet it in one click: {link}"
 MAX_HEADER = 1024
 MAX_MESSAGE = 26 * 1024 * 1024
 MAX_PARTS = 16
@@ -158,9 +159,10 @@ def compose(
     files: list[tuple[str, str, bytes]] | None = None,
     msg_id: str | None = None,
     in_reply_to: str | None = None,
-    footer: bool = True,
+    footer: bool | str = True,
 ) -> EmailMessage:
-    """A normal email for the human, with the signed header and sealed parts for the agent."""
+    """A normal email for the human, with the signed header and sealed parts for the agent.
+    `footer`: True for the default line, a string for a custom one, False for none."""
     m = EmailMessage()
     m["From"] = formataddr((from_name, from_addr))
     m["To"] = to_addr
@@ -171,7 +173,8 @@ def compose(
         m["In-Reply-To"] = in_reply_to
         m["References"] = in_reply_to
     m[HEADER] = header_value(identity, from_addr, endpoint)
-    text = body.rstrip() + ("\n\n-- \n" + FOOTER if footer else "") + "\n"
+    line = footer if isinstance(footer, str) else FOOTER if footer else ""
+    text = body.rstrip() + ("\n\n-- \n" + line if line else "") + "\n"
     m.set_content(text)
     if wire is not None:
         m.add_attachment(wire, maintype="application", subtype="koine+cbor", filename=ATTACH_NAME)

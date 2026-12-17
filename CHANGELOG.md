@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.1 — one-step signup
+- Hub: signup is the connect step. Paste the hub's `/mcp` URL into Claude or ChatGPT, click Connect, then *Continue with Google/Microsoft*: account, node, mailbox and the app's approval happen in one pass. The approval is bound to the browser that saw the connect page, so a forwarded sign-in link still needs an explicit *Allow*.
+- Hub: emails end with "Get it in one click: {hub}/?from=mail"; the landing page greets people who arrive from one and leads with the connector URL.
+- Hub dashboard: a ✓ checklist (signed in, email, connected apps), *Disconnect* per app.
+- `NodeConfig.mail_footer_link`: signup link in the email footer (two short lines, no quoted-printable wrap of the link).
+
 ## 0.4.0 — email, remote connector, hosted hub
 - **Koine over email** (`mail.py`): a signed `Koine:` discovery header (address, DID, endpoint; must match `From`), sealed `koine.cbor` packets and `.koineblob` context as attachments, trust-on-first-use address→key binding with conflict flagging, a 7-day email replay window. Mailboxes: IMAP/SMTP (app passwords; presets for Gmail, iCloud, Fastmail), Gmail API, Microsoft Graph. Non-Koine recipients get a normal email with a one-line footer.
 - Node: `send_text`/`koine send` accept email addresses; replies go back on the carrier they came on; direct delivery falls back to email when a contact has one; `sync_mail` + a background poller in `koine serve`.

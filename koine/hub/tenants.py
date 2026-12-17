@@ -63,6 +63,7 @@ class Tenants:
             if self.db.user(uid) is None or not (self.home(uid) / KEYFILE).exists():
                 raise KeyError(uid)
             node = Node(self.home(uid), self.transport, self.provider, self.mailbox(uid))
+            node.config.mail_footer_link = f"{self.cfg.base_url}/?from=mail"  # recipients join
             entry = (node, create_app(node, mcp=False))
             self._cache[uid] = entry
             while len(self._cache) > self.cfg.max_cached_nodes:
