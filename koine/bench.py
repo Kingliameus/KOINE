@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import statistics
+import time
 import tomllib
 from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -75,72 +78,151 @@ class Row:
     rendered_bytes: int
     mime_bytes: int  # MIME only (no DKIM)
     email_wire: int  # gate-1 baseline: MIME + DKIM, CRLF
+    seconds: float = 0.0
+    error: str = ""  # set when compile/render raised; the row then counts as all-missing
 
 
-def run(path: Path, provider: LLMProvider | None = None) -> list[Row]:
+def _failed(msg: dict[str, Any], want: list[tuple], err: Exception, secs: float) -> Row:
+    zero = dict.fromkeys(
+        [
+            "wire_int8",
+            "wire_binary",
+            "wire_dense_int8",
+            "wire_no_emb",
+            "est_compact",
+            "header",
+            "payload_int8",
+            "gist_bytes",
+            "slots_bytes",
+            "rendered_bytes",
+            "mime_bytes",
+            "email_wire",
+        ],
+        0,
+    )
+    return Row(
+        id=msg["id"],
+        intent_expected=msg["intent"],
+        intent_got="error",
+        expected=len(want),
+        captured=0,
+        missing=[str(dict(k)) for k in want],
+        render_method="none",
+        render_missing=[],
+        roundtrip_equal=False,
+        original_bytes=len(msg["text"].strip().encode()),
+        seconds=round(secs, 2),
+        error=f"{type(err).__name__}: {err}"[:500],
+        **zero,
+    )
+
+
+def run(
+    path: Path,
+    provider: LLMProvider | None = None,
+    *,
+    limit: int | None = None,
+    workers: int = 1,
+    progress: Callable[[int, int, Row], None] | None = None,
+) -> list[Row]:
+    """Benchmark every corpus message. A message whose compile or render raises is
+    recorded as a failed row (all slots missing) so one bad call doesn't end a paid run."""
     corpus = load_corpus(path)
     provider = provider or get_provider("mock")
     alice, bob = Identity.generate(), Identity.generate()
     s8, s1 = get_space(900), get_space(901)
-    rows = []
-    for msg in corpus.messages:
-        ctx = CompileContext(default_tz=corpus.default_tz, ref_time=corpus.ref_time)
-        text = msg["text"].strip()
-        pkt = compile_message(text, provider, s8, ctx)
-        env8 = build_envelope(alice, bob.ed_pub, pkt, postage_bits=12)
-        got = open_envelope(bob, Envelope.decode(env8.encode()))
-        pkt1 = pkt.model_copy(update={"emb": s1.encode(pkt.embed_input()), "emb_id": 901})
-        env1 = build_envelope(alice, bob.ed_pub, pkt1, postage_bits=12)
-        # canonical nomic int8 vectors are dense/incompressible: emulate with random int8
-        dense = pkt.model_copy(update={"emb": os.urandom(256), "emb_id": 1})
-        env_d = build_envelope(alice, bob.ed_pub, dense, postage_bits=12)
-        bare = pkt.model_copy(update={"emb": None, "emb_id": None})
-        env_0 = build_envelope(alice, bob.ed_pub, bare, postage_bits=12)
-        have = Counter(value_key(s) for s in got.slots.values())
+    messages = corpus.messages[:limit] if limit else corpus.messages
+
+    def one(msg: dict[str, Any]) -> Row:
         want = [value_key(s) for s in msg["expect"]]
-        missing = [str(dict(k)) for k in want if not have[k]]
-        r = render_packet(got, provider, "Will", "Bob")
-        again = compile_message(r.text, provider, None, ctx)
-        rt = Counter(value_key(s) for s in again.slots.values()) == have
-        sz = size_report(env8, got)
-        rows.append(
-            Row(
-                id=msg["id"],
-                intent_expected=msg["intent"],
-                intent_got=got.intent_name,
-                expected=len(want),
-                captured=len(want) - len(missing),
-                missing=missing,
-                render_method=r.method,
-                render_missing=r.missing,
-                roundtrip_equal=rt,
-                wire_int8=sz["wire"],
-                wire_binary=len(env1.encode()),
-                wire_dense_int8=len(env_d.encode()),
-                wire_no_emb=len(env_0.encode()),
-                est_compact=compact_estimate(bare),
-                header=sz["header"],
-                payload_int8=sz["payload_encoded"],
-                gist_bytes=sz["gist"],
-                slots_bytes=sz["slots"],
-                original_bytes=len(text.encode()),
-                rendered_bytes=len(r.text.encode()),
-                mime_bytes=email_wire_bytes(r.subject, r.body, "Will", "Bob", dkim=False),
-                email_wire=email_wire_bytes(r.subject, r.body, "Will", "Bob"),
-            )
-        )
+        t0 = time.perf_counter()
+        try:
+            row = _bench_one(msg, want, corpus, provider, alice, bob, s8, s1)
+        except Exception as e:  # noqa: BLE001 - recorded on the row, surfaced in the report
+            return _failed(msg, want, e, time.perf_counter() - t0)
+        row.seconds = round(time.perf_counter() - t0, 2)
+        return row
+
+    rows: list[Row] = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for i, row in enumerate(pool.map(one, messages), 1):
+            rows.append(row)
+            if progress:
+                progress(i, len(messages), row)
     return rows
+
+
+def _bench_one(
+    msg: dict[str, Any],
+    want: list[tuple],
+    corpus: Corpus,
+    provider: LLMProvider,
+    alice: Identity,
+    bob: Identity,
+    s8: Any,
+    s1: Any,
+) -> Row:
+    ctx = CompileContext(default_tz=corpus.default_tz, ref_time=corpus.ref_time)
+    text = msg["text"].strip()
+    pkt = compile_message(text, provider, s8, ctx)
+    env8 = build_envelope(alice, bob.ed_pub, pkt, postage_bits=12)
+    got = open_envelope(bob, Envelope.decode(env8.encode()))
+    pkt1 = pkt.model_copy(update={"emb": s1.encode(pkt.embed_input()), "emb_id": 901})
+    env1 = build_envelope(alice, bob.ed_pub, pkt1, postage_bits=12)
+    # canonical nomic int8 vectors are dense/incompressible: emulate with random int8
+    dense = pkt.model_copy(update={"emb": os.urandom(256), "emb_id": 1})
+    env_d = build_envelope(alice, bob.ed_pub, dense, postage_bits=12)
+    bare = pkt.model_copy(update={"emb": None, "emb_id": None})
+    env_0 = build_envelope(alice, bob.ed_pub, bare, postage_bits=12)
+    have = Counter(value_key(s) for s in got.slots.values())
+    missing = [str(dict(k)) for k in want if not have[k]]
+    r = render_packet(got, provider, "Will", "Bob")
+    again = compile_message(r.text, provider, None, ctx)
+    rt = Counter(value_key(s) for s in again.slots.values()) == have
+    sz = size_report(env8, got)
+    return Row(
+        id=msg["id"],
+        intent_expected=msg["intent"],
+        intent_got=got.intent_name,
+        expected=len(want),
+        captured=len(want) - len(missing),
+        missing=missing,
+        render_method=r.method,
+        render_missing=r.missing,
+        roundtrip_equal=rt,
+        wire_int8=sz["wire"],
+        wire_binary=len(env1.encode()),
+        wire_dense_int8=len(env_d.encode()),
+        wire_no_emb=len(env_0.encode()),
+        est_compact=compact_estimate(bare),
+        header=sz["header"],
+        payload_int8=sz["payload_encoded"],
+        gist_bytes=sz["gist"],
+        slots_bytes=sz["slots"],
+        original_bytes=len(text.encode()),
+        rendered_bytes=len(r.text.encode()),
+        mime_bytes=email_wire_bytes(r.subject, r.body, "Will", "Bob", dkim=False),
+        email_wire=email_wire_bytes(r.subject, r.body, "Will", "Bob"),
+    )
 
 
 def summary(rows: list[Row]) -> dict[str, Any]:
     med = statistics.median
-    return {
+    counts = {
         "messages": len(rows),
+        "errors": sum(bool(r.error) for r in rows),
         "slot_values_expected": sum(r.expected for r in rows),
         "slot_values_captured": sum(r.captured for r in rows),
-        "render_verbatim_ok": sum(not r.render_missing for r in rows),
+        "render_verbatim_ok": sum(not r.error and not r.render_missing for r in rows),
         "roundtrip_equal": sum(r.roundtrip_equal for r in rows),
         "intent_correct": sum(r.intent_got == r.intent_expected for r in rows),
+        "render_methods": dict(Counter(r.render_method for r in rows)),
+        "median_seconds": med(r.seconds for r in rows) if rows else 0.0,
+    }
+    rows = [r for r in rows if not r.error]  # size statistics: successful rows only
+    if not rows:
+        return counts
+    return counts | {
         "median_wire_int8": med(r.wire_int8 for r in rows),
         "median_wire_binary": med(r.wire_binary for r in rows),
         "max_wire_int8": max(r.wire_int8 for r in rows),
