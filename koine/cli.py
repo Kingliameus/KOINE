@@ -131,33 +131,153 @@ def contact_block(ref: str) -> None:
     typer.echo(f"blocked {c.name}")
 
 
+def _load_blobs(node: Any, paths: list[Path]) -> list[Any]:
+    import mimetypes
+
+    out = []
+    for p in paths:
+        media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        out.append(node.put_blob(p.read_bytes(), p.name, media))
+    return out
+
+
 @app.command()
 def send(
-    to: str = typer.Argument(..., help="Contact DID or name"),
+    to: str = typer.Argument(..., help="Contact DID or name, or @group"),
     text: str = typer.Argument(..., help="English message"),
     thread: str = typer.Option("", help="Thread id (hex) to continue"),
+    attach: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--attach",
+            "-a",
+            exists=True,
+            dir_okay=False,
+            help="File to share as a context blob (pushed once per peer)",
+        ),
+    ] = None,  # fmt: skip
     show: bool = typer.Option(False, "--show", help="Print the compiled packet"),
 ) -> None:
-    """Compile English to a packet, seal it and send it."""
+    """Compile English to a packet, seal it and send it (fan-out for @group)."""
+    from .blobs import BlobError
     from .compiler import CompileError
     from .llm.base import LLMError
     from .packet import packet_to_json
 
     node = _node()
+    th = bytes.fromhex(thread) if thread else None
     try:
-        out = node.send_text(to, text, thread=bytes.fromhex(thread) if thread else None)
+        blobs = _load_blobs(node, attach or [])
+        if to.startswith("@"):
+            outs = node.send_group(to, text, thread=th, attach=blobs)
+        else:
+            outs = [node.send_text(to, text, thread=th, attach=blobs)]
     except (CompileError, LLMError) as e:
         typer.echo(f"compile failed: {e}", err=True)
         raise typer.Exit(3) from None
-    typer.echo(
-        f"{out.status} {out.packet_id} {out.pkt.intent_name} packet={out.wire_bytes}B "
-        f"email-on-wire={out.email_wire_bytes}B ({out.email_wire_bytes / out.wire_bytes:.2f}x) "
-        f"-> {out.result.detail.get('route', out.result.status)}"
-    )
-    if show:
-        _out(packet_to_json(out.pkt))
-    if out.status == "failed":
+    except BlobError as e:
+        typer.echo(f"blob push failed: {e.reason}", err=True)
+        raise typer.Exit(2) from None
+    except KeyError as e:
+        typer.echo(str(e).strip("'\""), err=True)
+        raise typer.Exit(1) from None
+    for out in outs:
+        peer = out.result.detail.get("route", out.result.status)
+        koine_b = out.wire_bytes + out.blob_bytes
+        blob = f" +blob={out.blob_bytes}B" if out.blob_bytes else ""
+        typer.echo(
+            f"{out.status} {out.packet_id} {out.pkt.intent_name} packet={out.wire_bytes}B{blob} "
+            f"email-on-wire={out.email_wire_bytes}B "
+            f"({out.email_wire_bytes / koine_b:.2f}x) -> {peer}"
+        )
+    if outs:
+        typer.echo(f"thread {outs[0].pkt.thread.hex()}")
+    if show and outs:
+        _out(packet_to_json(outs[0].pkt))
+    if any(o.status == "failed" for o in outs):
         raise typer.Exit(2)
+
+
+@app.command()
+def share(
+    path: Path = typer.Argument(..., exists=True, dir_okay=False),
+    to: Annotated[
+        list[str] | None, typer.Option("--to", help="Contact or @group (repeatable)")
+    ] = None,
+) -> None:
+    """Push a file to contacts as a context blob; reference it later by its sha256."""
+    from .blobs import BlobError
+
+    node = _node()
+    (blob,) = _load_blobs(node, [path])
+    targets: list[str] = []
+    for t in to or []:
+        if t.startswith("@"):
+            targets += [
+                c.did for pub in node.group_ref(t).members
+                if (c := node.store.contact_by_pub(pub)) is not None
+            ]  # fmt: skip
+        else:
+            targets.append(node.contact(t).did)
+    for did in dict.fromkeys(targets):
+        try:
+            moved = node.share(did, blob)
+        except BlobError as e:
+            typer.echo(f"{did[-8:]}: failed ({e.reason})", err=True)
+            raise typer.Exit(2) from None
+        status = f"sent {moved}B sealed" if moved else "already has it"
+        typer.echo(f"{node.contact(did).name}: {status}")
+    typer.echo(f"blob:{blob.name} {blob.hex} {len(blob.data)}B")
+
+
+blob_app = typer.Typer(no_args_is_help=True, help="Context blobs (content-addressed)")
+app.add_typer(blob_app, name="blob")
+
+
+@blob_app.command("list")
+def blob_list() -> None:
+    node = _node()
+    for r in node.store.blobs():
+        origin = "self" if r["origin"] == "self" else node.contact(r["origin"]).name
+        typer.echo(f"{r['sha'][:16]}  {r['size']:>9}B  {r['name']:<24} from {origin}")
+
+
+@blob_app.command("get")
+def blob_get(
+    sha: str = typer.Argument(..., help="sha256 hex or unique prefix"),
+    out: Path | None = typer.Option(None, "-o", help="Write to file instead of stdout"),
+) -> None:
+    got = _node().blob(sha)
+    if got is None:
+        typer.echo("no such blob (or prefix not unique)", err=True)
+        raise typer.Exit(1)
+    _, data = got
+    if out:
+        out.write_bytes(data)
+    else:
+        typer.echo(data.decode("utf-8", errors="replace"), nl=False)
+
+
+group_app = typer.Typer(no_args_is_help=True, help="Groups of contacts (fan-out, reply-all)")
+app.add_typer(group_app, name="group")
+
+
+@group_app.command("create")
+def group_create(name: str, members: list[str]) -> None:
+    g = _node().create_group(name, members)
+    typer.echo(f"@{g.name} {g.gid.hex()} ({len(g.members)} members incl. you)")
+
+
+@group_app.command("list")
+def group_list() -> None:
+    node = _node()
+    for r in node.store.groups():
+        _, members = node.store.group(r["gid"])
+        names = []
+        for pub in members:
+            c = node.store.contact_by_pub(pub)
+            names.append("you" if pub == node.identity.ed_pub else (c.name if c else "?"))
+        typer.echo(f"@{r['name']:<16} {', '.join(names)}")
 
 
 @app.command()

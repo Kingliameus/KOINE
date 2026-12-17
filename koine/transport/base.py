@@ -19,3 +19,6 @@ class SendResult:
 class Transport(ABC):
     @abstractmethod
     def send(self, endpoint: str, wire: bytes) -> SendResult: ...
+
+    def send_blob(self, endpoint: str, wire: bytes) -> SendResult:
+        return SendResult(False, 0, {"error": f"{type(self).__name__} cannot carry blobs"})

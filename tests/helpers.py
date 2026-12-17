@@ -22,6 +22,7 @@ class LocalTransport(Transport):
     def __init__(self) -> None:
         self.nodes: dict[str, Node] = {}
         self.sent: list[bytes] = []
+        self.blobs_sent: list[bytes] = []
 
     def send(self, endpoint: str, wire: bytes) -> SendResult:
         self.sent.append(wire)
@@ -32,6 +33,15 @@ class LocalTransport(Transport):
             return SendResult(False, e.status, {"error": e.reason})
         node.dispatch(res["id"])
         return SendResult(True, 202, res)
+
+    def send_blob(self, endpoint: str, wire: bytes) -> SendResult:
+        from koine.blobs import BlobError
+
+        self.blobs_sent.append(wire)
+        try:
+            return SendResult(True, 201, self.nodes[endpoint].receive_blob(wire))
+        except BlobError as e:
+            return SendResult(False, e.status, {"error": e.reason})
 
 
 def make_pair(tmp: Path) -> tuple[Node, Node, LocalTransport]:
@@ -44,3 +54,20 @@ def make_pair(tmp: Path) -> tuple[Node, Node, LocalTransport]:
     a.add_contact(b.did, b.config.endpoint, "Bob", trusted=True)
     b.add_contact(a.did, a.config.endpoint, "Alice", trusted=True)
     return a, b, t
+
+
+def make_team(
+    tmp: Path, names: tuple[str, ...] = ("Alice", "Bob", "Carol")
+) -> tuple[list[Node], LocalTransport]:
+    """N nodes that all know and trust each other (a dev team)."""
+    t = LocalTransport()
+    nodes = []
+    for i, n in enumerate(names):
+        Node.init(tmp / n, n, port=10 + i, tz="America/Chicago", emb_id=900)
+        nodes.append(Node(tmp / n, transport=t))
+    t.nodes = {n.config.endpoint: n for n in nodes}
+    for x in nodes:
+        for y in nodes:
+            if x is not y:
+                x.add_contact(y.did, y.config.endpoint, y.config.name, trusted=True)
+    return nodes, t

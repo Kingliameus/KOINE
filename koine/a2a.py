@@ -20,6 +20,11 @@ import httpx
 from . import __version__
 from .packet import MAX_WIRE
 from .transport.base import MEDIA_TYPE, SendResult, Transport
+from .transport.http import BLOB_MEDIA_TYPE
+
+MAX_BLOB_WIRE = 16 * 1024 * 1024 + 4096  # mirrors blobs.MAX_BLOB_WIRE
+_LIMITS = {MEDIA_TYPE: MAX_WIRE, BLOB_MEDIA_TYPE: MAX_BLOB_WIRE}
+MAX_REQUEST = (MAX_BLOB_WIRE * 4) // 3 + 65536
 
 if TYPE_CHECKING:
     from .node import Node
@@ -45,27 +50,34 @@ class A2AError(Exception):
         self.code, self.message, self.data = code, message, data
 
 
-def envelope_part(wire: bytes) -> dict[str, Any]:
+def envelope_part(wire: bytes, media: str = MEDIA_TYPE) -> dict[str, Any]:
     return {
         "raw": base64.b64encode(wire).decode("ascii"),
-        "mediaType": MEDIA_TYPE,
-        "filename": "packet.koine",
+        "mediaType": media,
+        "filename": "packet.koine" if media == MEDIA_TYPE else "context.koineblob",
     }
 
 
-def envelope_from_message(message: Any) -> bytes:
+def envelope_from_message(message: Any) -> tuple[str, bytes]:
+    """(media type, bytes) of the first Koine part: an envelope or a context blob."""
     if not isinstance(message, dict) or not isinstance(message.get("parts"), list):
         raise A2AError(INVALID_PARAMS, "params.message.parts is required")
     for part in message["parts"]:
-        if isinstance(part, dict) and part.get("mediaType") == MEDIA_TYPE and "raw" in part:
-            raw = part["raw"]
-            if not isinstance(raw, str) or len(raw) > (MAX_WIRE * 4) // 3 + 4:
-                raise A2AError(INVALID_PARAMS, "envelope too large or not a string")
-            try:
-                return base64.b64decode(raw, validate=True)
-            except (binascii.Error, ValueError):
-                raise A2AError(INVALID_PARAMS, "raw is not valid base64") from None
-    raise A2AError(CONTENT_TYPE_NOT_SUPPORTED, f"this agent accepts only {MEDIA_TYPE} parts")
+        if not isinstance(part, dict) or "raw" not in part:
+            continue
+        media = part.get("mediaType")
+        if media not in _LIMITS:
+            continue
+        raw = part["raw"]
+        if not isinstance(raw, str) or len(raw) > (_LIMITS[media] * 4) // 3 + 4:
+            raise A2AError(INVALID_PARAMS, "part too large or not a string")
+        try:
+            return media, base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError):
+            raise A2AError(INVALID_PARAMS, "raw is not valid base64") from None
+    raise A2AError(
+        CONTENT_TYPE_NOT_SUPPORTED, f"this agent accepts only {MEDIA_TYPE} / {BLOB_MEDIA_TYPE}"
+    )
 
 
 def check_version(header: str | None) -> None:
@@ -103,16 +115,16 @@ def agent_card(node: Node) -> dict[str, Any]:
                 }
             ],
         },
-        "defaultInputModes": [MEDIA_TYPE],
+        "defaultInputModes": [MEDIA_TYPE, BLOB_MEDIA_TYPE],
         "defaultOutputModes": ["application/json"],
         "skills": [
             {
                 "id": "koine-inbox",
                 "name": "Koine inbox",
-                "description": "Accepts a sealed Koine envelope, verifies it, routes it to a "
-                "handler and returns the routing receipt.",
+                "description": "Accepts a sealed Koine envelope (or a context blob), verifies "
+                "it, routes it to a handler and returns the receipt.",
                 "tags": ["koine", "messaging", "scheduling"],
-                "inputModes": [MEDIA_TYPE],
+                "inputModes": [MEDIA_TYPE, BLOB_MEDIA_TYPE],
                 "outputModes": ["application/json"],
             }
         ],
@@ -128,8 +140,8 @@ def error_response(
     return {"jsonrpc": "2.0", "id": rid, "error": err}
 
 
-def parse_call(body: Any, version_header: str | None) -> tuple[Any, bytes]:
-    """Validate a JSON-RPC SendMessage call; return (request id, envelope bytes)."""
+def parse_call(body: Any, version_header: str | None) -> tuple[Any, str, bytes]:
+    """Validate a JSON-RPC SendMessage call; return (request id, media type, bytes)."""
     if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or "method" not in body:
         raise A2AError(INVALID_REQUEST, "not a JSON-RPC 2.0 request")
     if body["method"] != "SendMessage":
@@ -138,17 +150,18 @@ def parse_call(body: Any, version_header: str | None) -> tuple[Any, bytes]:
     params = body.get("params")
     if not isinstance(params, dict):
         raise A2AError(INVALID_PARAMS, "params must be a SendMessageRequest object")
-    return body.get("id"), envelope_from_message(params.get("message"))
+    media, data = envelope_from_message(params.get("message"))
+    return body.get("id"), media, data
 
 
-def receipt(rid: Any, res: dict[str, Any]) -> dict[str, Any]:
+def receipt(rid: Any, res: dict[str, Any], context: str | None = None) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": rid,
         "result": {
             "message": {
                 "messageId": str(uuid.uuid4()),
-                "contextId": res["id"],
+                "contextId": context or res["id"],
                 "role": "ROLE_AGENT",
                 "parts": [{"data": res, "mediaType": "application/json"}],
             }
@@ -167,6 +180,14 @@ class A2ATransport(Transport):
         self._client = client or httpx.Client(timeout=timeout)
 
     def send(self, endpoint: str, wire: bytes) -> SendResult:
+        return self._call(endpoint, envelope_part(wire))
+
+    def send_blob(self, endpoint: str, wire: bytes) -> SendResult:
+        return self._call(endpoint, envelope_part(wire, BLOB_MEDIA_TYPE), timeout=60.0)
+
+    def _call(
+        self, endpoint: str, part: dict[str, Any], timeout: float | None = None
+    ) -> SendResult:
         call = {
             "jsonrpc": "2.0",
             "id": str(uuid.uuid4()),
@@ -175,7 +196,7 @@ class A2ATransport(Transport):
                 "message": {
                     "messageId": str(uuid.uuid4()),
                     "role": "ROLE_USER",
-                    "parts": [envelope_part(wire)],
+                    "parts": [part],
                     "extensions": [EXTENSION_URI],
                 },
                 "configuration": {"acceptedOutputModes": ["application/json"]},
@@ -187,7 +208,10 @@ class A2ATransport(Transport):
             "A2A-Extensions": EXTENSION_URI,
         }
         try:
-            r = self._client.post(a2a_url(endpoint), json=call, headers=headers)
+            r = self._client.post(
+                a2a_url(endpoint), json=call, headers=headers,
+                timeout=timeout or self._client.timeout,
+            )  # fmt: skip
             body = r.json()
         except (httpx.HTTPError, ValueError) as e:
             return SendResult(False, 0, {"error": type(e).__name__})
@@ -227,6 +251,11 @@ class AutoTransport(Transport):
         self.native = HttpTransport(timeout)
         self.a2a = A2ATransport(timeout)
 
+    def _pick(self, endpoint: str) -> Transport:
+        return self.a2a if endpoint.startswith(SCHEME) else self.native
+
     def send(self, endpoint: str, wire: bytes) -> SendResult:
-        t = self.a2a if endpoint.startswith(SCHEME) else self.native
-        return t.send(endpoint, wire)
+        return self._pick(endpoint).send(endpoint, wire)
+
+    def send_blob(self, endpoint: str, wire: bytes) -> SendResult:
+        return self._pick(endpoint).send_blob(endpoint, wire)

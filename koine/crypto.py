@@ -34,13 +34,32 @@ class CryptoFailure(Exception):
 
 
 # --- sealing -------------------------------------------------------------
-def _seal_key(my: Identity, peer_ed_pub: bytes, sender: bytes, to: bytes) -> bytes:
+def _seal_key(
+    my: Identity, peer_ed_pub: bytes, sender: bytes, to: bytes, person: bytes = b"koine-seal-v1"
+) -> bytes:
     peer_x = PublicIdentity(peer_ed_pub).x25519_pub
     try:
         shared = bindings.crypto_scalarmult(bytes(my.x25519_private()), peer_x)
     except Exception as e:  # low-order point etc.
         raise CryptoFailure("key agreement failed") from e
-    return hashlib.blake2b(shared + sender + to, digest_size=32, person=b"koine-seal-v1").digest()
+    return hashlib.blake2b(shared + sender + to, digest_size=32, person=person).digest()
+
+
+BLOB_PERSON = b"koine-blob-v1"
+
+
+def seal_blob(sender: Identity, to: bytes, plaintext: bytes, nonce: bytes, aad: bytes) -> bytes:
+    """Context blobs use their own key (domain-separated from packet sealing)."""
+    key = _seal_key(sender, to, sender.ed_pub, to, BLOB_PERSON)
+    return bindings.crypto_aead_xchacha20poly1305_ietf_encrypt(plaintext, aad, nonce, key)
+
+
+def open_blob(recipient: Identity, sender: bytes, ct: bytes, nonce: bytes, aad: bytes) -> bytes:
+    key = _seal_key(recipient, sender, sender, recipient.ed_pub, BLOB_PERSON)
+    try:
+        return bindings.crypto_aead_xchacha20poly1305_ietf_decrypt(ct, aad, nonce, key)
+    except CryptoError as e:
+        raise CryptoFailure("unseal failed") from e
 
 
 def seal(sender: Identity, to: bytes, plaintext: bytes, nonce: bytes, aad: bytes) -> bytes:

@@ -26,9 +26,12 @@ _RSA2048_B64 = 344
 _SHA256_B64 = 44
 
 
+Attachment = tuple[str, str, bytes]  # (filename, media type, data)
+
+
 def email_message(
     subject: str, body: str, sender: str = "sender", to: str = "recipient",
-    when: datetime | None = None,
+    when: datetime | None = None, attachments: list[Attachment] | None = None,
 ) -> EmailMessage:  # fmt: skip
     m = EmailMessage()
     m["From"] = f"{sender} <{sender.lower().replace(' ', '.')}@{DKIM_DOMAIN}>"
@@ -39,6 +42,10 @@ def email_message(
     m.set_content(body)
     paras = "".join(f"<p>{html.escape(p)}</p>" for p in body.split("\n\n"))
     m.add_alternative(f"<html><body>{paras}</body></html>", subtype="html")
+    for name, media, data in attachments or []:
+        maintype, _, subtype = (media or "application/octet-stream").partition("/")
+        m.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream",
+                         filename=name)  # fmt: skip
     return m
 
 
@@ -61,8 +68,19 @@ def dkim_placeholder(ts: int = 1_797_000_000) -> bytes:
     return ("\r\n".join(lines) + "\r\n").encode()
 
 
-def email_wire_bytes(subject: str, body: str, sender: str = "sender", to: str = "recipient",
-                     dkim: bool = True) -> int:  # fmt: skip
-    """Bytes of the conservative authenticated email on the wire."""
-    raw = email_message(subject, body, sender, to).as_bytes(policy=policy.SMTP)
+def email_wire_bytes(
+    subject: str,
+    body: str,
+    sender: str = "sender",
+    to: str = "recipient",
+    dkim: bool = True,
+    attachments: list[Attachment] | None = None,
+) -> int:
+    """Bytes of the conservative authenticated email on the wire.
+
+    Email re-attaches files on every message (base64 MIME parts); Koine pushes a
+    context blob once per peer and then references it by hash.
+    """
+    msg = email_message(subject, body, sender, to, attachments=attachments)
+    raw = msg.as_bytes(policy=policy.SMTP)
     return len(raw) + (len(dkim_placeholder()) if dkim else 0)
