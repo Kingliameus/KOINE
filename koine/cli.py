@@ -380,6 +380,21 @@ if __name__ == "__main__":  # pragma: no cover
     app()
 
 
+@app.command("mcp-token")
+def mcp_token(
+    rotate: bool = typer.Option(False, help="Replace the token (old one stops working)"),
+) -> None:
+    """Create (or show) the bearer token that protects /mcp on `koine serve`."""
+    from .mcp_server import ensure_token
+
+    node = _node()
+    token = ensure_token(node.home, rotate=rotate)
+    url = node.config.endpoint.rstrip("/") + "/mcp"
+    typer.echo(f"token saved to {node.home / 'mcp.token'} (0600); restart `koine serve`.")
+    typer.echo(f"Claude Code:\n  claude mcp add --transport http koine {url} "
+               f'--header "Authorization: Bearer {token}"')  # fmt: skip
+
+
 @app.command()
 def mcp() -> None:
     """Run the MCP server on stdio (for Claude Code and other MCP clients)."""

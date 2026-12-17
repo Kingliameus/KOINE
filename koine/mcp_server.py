@@ -1,15 +1,20 @@
 """MCP server: lets Claude Code (or any MCP client) talk Koine with the node's identity.
 
-Run with `koine mcp` (stdio). Sends go out with this node's key; receiving stays with
-`koine serve`. Both processes share the node's SQLite store safely (WAL).
-
-Claude Code:  claude mcp add koine -- koine --home ~/.koine mcp
+Local (stdio):  claude mcp add koine -- koine --home ~/.koine mcp
+Remote (HTTP):  `koine mcp-token` once, then `koine serve` exposes /mcp behind that bearer
+                token: claude mcp add --transport http koine https://<node>/mcp \
+                         --header "Authorization: Bearer <token>"
+Sends go out with this node's key. The stdio server and `koine serve` share the node's
+SQLite store safely (WAL).
 """
 
 from __future__ import annotations
 
 import functools
+import hmac
 import json
+import os
+import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -30,7 +35,18 @@ Use it to coordinate with other people's agents (teammates, vendors) instead of 
 - Drafts the node prepared on its own need koine_approve before they are sent."""
 
 MAX_CONTEXT_RETURN = 256 * 1024
+TOKEN_FILE = "mcp.token"
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+class _NodeProxy:
+    """Resolves the node per call: one server can serve many nodes (the hosted hub)."""
+
+    def __init__(self, resolve: Callable[[], Node]) -> None:
+        self._resolve = resolve
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
 
 
 def _expected_errors(fn: F) -> F:
@@ -79,15 +95,20 @@ def _payload(row: Any) -> dict[str, Any]:
         return {}
 
 
-def build_server(node: Node, *, local_files: bool = True) -> Any:
-    """`local_files=False` for remote/hosted servers: tools never read server paths."""
+def build_server(
+    node: Node | Callable[[], Node], *, local_files: bool = True, **server_kw: Any
+) -> Any:
+    """`node` may be a resolver (called per tool call). `local_files=False` for remote
+    servers: tools never read server paths. `server_kw` goes to MCPServer (auth)."""
     from mcp.server.mcpserver import MCPServer
     from mcp_types import ToolAnnotations
 
     from . import __version__
     from .mail import is_email
 
-    srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS)
+    if callable(node):
+        node = _NodeProxy(node)  # type: ignore[assignment]
+    srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS, **server_kw)
     read = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
@@ -297,3 +318,61 @@ def build_server(node: Node, *, local_files: bool = True) -> Any:
 
 def run(node: Node) -> None:
     build_server(node).run("stdio")
+
+
+# --- remote (streamable HTTP) -----------------------------------------------------
+def ensure_token(home: Path, rotate: bool = False) -> str:
+    """The node owner's bearer token for /mcp (mode 0600). Returned, never logged."""
+    path = Path(home) / TOKEN_FILE
+    if path.exists() and not rotate:
+        return path.read_text().strip()
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    os.chmod(path, 0o600)
+    return token
+
+
+def load_token(home: Path) -> str | None:
+    path = Path(home) / TOKEN_FILE
+    return path.read_text().strip() or None if path.exists() else None
+
+
+class StaticTokenVerifier:
+    """One bearer token, one owner (self-hosted nodes)."""
+
+    def __init__(self, token: str, subject: str) -> None:
+        self._token, self._subject = token, subject
+
+    async def verify_token(self, token: str) -> Any:
+        from mcp.server.auth.provider import AccessToken
+
+        if not hmac.compare_digest(token.encode(), self._token.encode()):
+            return None
+        return AccessToken(token=token, client_id="owner", scopes=[], subject=self._subject)
+
+
+def http_app(
+    node: Node | Callable[[], Node], path: str = "/mcp", **server_kw: Any
+) -> tuple[Any, Any]:
+    """(Starlette app serving MCP at `path`, MCPServer). Run `srv.session_manager.run()`
+    in the parent app's lifespan when mounting. Stateless JSON: any number of workers."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    srv = build_server(node, local_files=False, **server_kw)
+    app = srv.streamable_http_app(
+        streamable_http_path=path,
+        stateless_http=True,
+        json_response=True,
+        # bearer auth guards every request; Host checks would break reverse proxies
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return app, srv
+
+
+def owner_http_app(node: Node, token: str) -> tuple[Any, Any]:
+    from mcp.server.auth.settings import AuthSettings
+
+    auth = AuthSettings(issuer_url=node.config.endpoint, resource_server_url=None)
+    return http_app(node, auth=auth, token_verifier=StaticTokenVerifier(token, node.did))

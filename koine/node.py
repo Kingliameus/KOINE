@@ -6,6 +6,7 @@ GET  /.well-known/koine.json  {did, endpoints[], emb_ids[], ...}
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -642,8 +643,36 @@ def _unjson(s: str) -> Any:
 
 
 # --- HTTP daemon ---------------------------------------------------------
-def create_app(node: Node) -> FastAPI:
-    app = FastAPI(title="koine node", version=__version__, docs_url=None, redoc_url=None)
+def _mcp_mount(node: Node) -> tuple[Any, Any] | None:
+    """Remote MCP at /mcp when the owner created a token (`koine mcp-token`)."""
+    from .mcp_server import load_token
+
+    token = load_token(node.home)
+    if not token:
+        return None
+    try:
+        from .mcp_server import owner_http_app
+
+        return owner_http_app(node, token)
+    except ImportError:
+        log.warning("mcp.token exists but the mcp extra is not installed; /mcp disabled")
+        return None
+
+
+def create_app(node: Node, mcp: bool = True) -> FastAPI:
+    mounted = _mcp_mount(node) if mcp else None
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> Any:
+        if mounted is None:
+            yield
+            return
+        async with mounted[1].session_manager.run():
+            yield
+
+    app = FastAPI(
+        title="koine node", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
 
     @app.post("/koine/v1/inbox")
     async def inbox(request: Request, bg: BackgroundTasks) -> JSONResponse:
@@ -722,6 +751,8 @@ def create_app(node: Node) -> FastAPI:
 
     @app.get("/koine/v1/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "did": node.did}
+        return {"ok": True, "did": node.did, "mcp": mounted is not None}
 
+    if mounted is not None:
+        app.mount("/", mounted[0])  # after every route above: it only serves /mcp
     return app
