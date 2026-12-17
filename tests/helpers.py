@@ -26,7 +26,9 @@ class LocalTransport(Transport):
 
     def send(self, endpoint: str, wire: bytes) -> SendResult:
         self.sent.append(wire)
-        node = self.nodes[endpoint]
+        node = self.nodes.get(endpoint)
+        if node is None:  # like an unreachable host
+            return SendResult(False, 0, {"error": "unreachable"})
         try:
             res = node.receive(wire)
         except Rejected as e:
@@ -71,3 +73,51 @@ def make_team(
             if x is not y:
                 x.add_contact(y.did, y.config.endpoint, y.config.name, trusted=True)
     return nodes, t
+
+
+class MailNet:
+    """In-memory email: every address has an inbox of raw RFC 5322 messages."""
+
+    def __init__(self) -> None:
+        self.boxes: dict[str, list[bytes]] = {}
+
+    def mailbox(self, address: str) -> FakeMailbox:
+        self.boxes.setdefault(address.lower(), [])
+        return FakeMailbox(self, address.lower())
+
+
+class FakeMailbox:
+    provider = "fake"
+
+    def __init__(self, net: MailNet, address: str) -> None:
+        self.net, self.address = net, address
+        self.sent: list[bytes] = []
+
+    def send(self, msg) -> None:
+        from email.utils import getaddresses
+
+        raw = msg.as_bytes()
+        self.sent.append(raw)
+        for _, addr in getaddresses([str(msg["To"])]):
+            self.net.boxes.setdefault(addr.lower(), []).append(raw)
+
+    def fetch(self) -> list[tuple[str, bytes]]:
+        from koine import mail
+
+        box = self.net.boxes.get(self.address, [])
+        out = []
+        for i, raw in enumerate(box):
+            if f"\n{mail.HEADER}:".encode() in raw.replace(b"\r\n", b"\n"):
+                out.append((str(i), raw))
+        return out
+
+
+def make_mail_pair(tmp: Path) -> tuple[Node, Node, MailNet]:
+    """Two nodes that know nothing about each other, reachable only by email."""
+    net = MailNet()
+    Node.init(tmp / "a", "Alice", port=1, tz="America/Chicago", emb_id=900)
+    Node.init(tmp / "b", "Bob", port=2, tz="America/Chicago", emb_id=900)
+    (tmp / "b" / "availability.json").write_text(json.dumps(BOB_AVAILABILITY))
+    a = Node(tmp / "a", transport=LocalTransport(), mailbox=net.mailbox("alice@a.example"))
+    b = Node(tmp / "b", transport=LocalTransport(), mailbox=net.mailbox("bob@b.example"))
+    return a, b, net

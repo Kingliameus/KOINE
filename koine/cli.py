@@ -90,6 +90,8 @@ def serve(
     node = _node()
     logging.getLogger("koine").setLevel(logging.INFO)
     typer.echo(f"koine node {node.config.name} {node.did} on {node.config.endpoint}")
+    if node.start_mail_poller():
+        typer.echo(f"email: {node.mailbox.address} synced every {node.config.mail_poll_s}s")
     uvicorn.run(
         create_app(node),
         host=host or node.config.host,
@@ -166,11 +168,14 @@ def send(
         ),
     ] = None,  # fmt: skip
     show: bool = typer.Option(False, "--show", help="Print the compiled packet"),
+    subject: str = typer.Option("", "--subject", "-s", help="Email subject (email recipients)"),
 ) -> None:
-    """Compile English to a packet, seal it and send it (fan-out for @group)."""
+    """Compile English to a packet, seal it and send it (fan-out for @group).
+    An email address as `to` sends email: Koine users get the sealed packet attached."""
     from .blobs import BlobError
     from .compiler import CompileError
     from .llm.base import LLMError
+    from .mail import MailError, is_email
     from .packet import packet_to_json
 
     node = _node()
@@ -179,8 +184,13 @@ def send(
         blobs = _load_blobs(node, attach or [])
         if to.startswith("@"):
             outs = node.send_group(to, text, thread=th, attach=blobs)
+        elif is_email(to):
+            outs = [node.send_email(to, text, subject=subject or None, thread=th, attach=blobs)]
         else:
             outs = [node.send_text(to, text, thread=th, attach=blobs)]
+    except MailError as e:
+        typer.echo(f"email failed: {e}", err=True)
+        raise typer.Exit(2) from None
     except (CompileError, LLMError) as e:
         typer.echo(f"compile failed: {e}", err=True)
         raise typer.Exit(3) from None
@@ -191,6 +201,11 @@ def send(
         typer.echo(str(e).strip("'\""), err=True)
         raise typer.Exit(1) from None
     for out in outs:
+        if out.result.detail.get("first_contact"):
+            typer.echo(f"{out.status} {to} (first contact: plain email + Koine header)")
+            continue
+        if out.result.detail.get("via") == "mail":
+            out.result.detail.setdefault("route", "email")
         peer = out.result.detail.get("route", out.result.status)
         koine_b = out.wire_bytes + out.blob_bytes
         blob = f" +blob={out.blob_bytes}B" if out.blob_bytes else ""
@@ -374,3 +389,89 @@ def mcp() -> None:
         typer.echo("install the mcp extra: uv sync --extra mcp", err=True)
         raise typer.Exit(1) from None
     run(_node())
+
+
+mail_app = typer.Typer(no_args_is_help=True, help="Koine over email (works with any mailbox)")
+app.add_typer(mail_app, name="mail")
+
+
+@mail_app.command("setup")
+def mail_setup(
+    address: str = typer.Option(..., prompt=True, help="Your email address"),
+    provider: str = typer.Option("gmail", help="gmail | icloud | fastmail | custom"),
+    smtp_host: str = typer.Option("", help="SMTP host (custom)"),
+    smtp_port: int = typer.Option(0, help="SMTP port (587 STARTTLS, 465 TLS)"),
+    imap_host: str = typer.Option("", help="IMAP host (custom)"),
+    imap_port: int = typer.Option(993),
+    username: str = typer.Option("", help="Login name if it isn't the address"),
+    store_password: bool = typer.Option(
+        True, help="Save the app password in mail.json (0600); otherwise set KOINE_MAIL_PASSWORD"
+    ),
+) -> None:
+    """Connect a mailbox with an app password (Gmail: Google Account -> App passwords)."""
+    from . import mail
+
+    preset = mail.PRESETS.get(provider, {})
+    if provider != "custom" and not preset:
+        typer.echo(f"unknown provider {provider!r}; use custom with --smtp-host/--imap-host")
+        raise typer.Exit(1)
+    cfg = {
+        "address": address.strip(),
+        "smtp_host": smtp_host or preset.get("smtp_host", ""),
+        "smtp_port": smtp_port or preset.get("smtp_port", 587),
+        "imap_host": imap_host or preset.get("imap_host", ""),
+        "imap_port": imap_port,
+    }
+    if username:
+        cfg["username"] = username
+    if not cfg["smtp_host"] or not cfg["imap_host"]:
+        typer.echo("custom provider needs --smtp-host and --imap-host", err=True)
+        raise typer.Exit(1)
+    if store_password:
+        cfg["password"] = typer.prompt("App password", hide_input=True)
+    home = _node().home
+    path = mail.save_config(home, cfg)
+    typer.echo(f"saved {path} (0600). Test it with: koine mail sync")
+
+
+@mail_app.command("sync")
+def mail_sync(
+    watch: int = typer.Option(0, help="Keep syncing every N seconds"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Fetch new Koine email: learn senders' keys, route sealed packets."""
+    import time
+
+    from .mail import MailError
+
+    node = _node()
+    while True:
+        try:
+            res = node.sync_mail()
+        except MailError as e:
+            typer.echo(f"email failed: {e}", err=True)
+            raise typer.Exit(2) from None
+        if as_json:
+            _out(res)
+        else:
+            for r in res:
+                peer = r.get("peer") or {}
+                who = peer.get("contact") or r.get("from", "?")
+                flag = f"  ! {peer['conflict']}" if peer.get("conflict") else ""
+                typer.echo(f"{who}: {len(r.get('packets', []))} packet(s){flag}")
+            if not res and not watch:
+                typer.echo("no new Koine email")
+        if not watch:
+            return
+        time.sleep(watch)
+
+
+@mail_app.command("peers")
+def mail_peers() -> None:
+    """Addresses whose Koine header this node has seen (trust on first use)."""
+    node = _node()
+    for r in node.store.mail_peers():
+        c = node.store.contact_by_ref(r["did"])
+        flag = f"  ! {r['conflict']}" if r["conflict"] else ""
+        typer.echo(f"{r['addr']}  {r['did']}  {'contact ' + c.name if c else 'not a contact'}"
+                   f"{flag}")  # fmt: skip

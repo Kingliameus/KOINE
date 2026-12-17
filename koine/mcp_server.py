@@ -20,8 +20,10 @@ if TYPE_CHECKING:
 INSTRUCTIONS = """Koine is a compact, signed and encrypted messaging protocol between agents.
 Use it to coordinate with other people's agents (teammates, vendors) instead of email.
 - koine_send: write plain English; the node compiles it into typed facts (dates, money,
-  ids, paths) plus a short gist. Address a contact by name or a group as @name. Reuse a
-  thread id to continue a conversation.
+  ids, paths) plus a short gist. Address a contact by name, a group as @name, or anyone by
+  email address: Koine users get the sealed packet attached, everyone else gets a normal
+  email (write `text` as the email itself). Reuse a thread id to continue a conversation.
+- koine_check_mail: pull new Koine email now (the node also syncs on its own).
 - Large context (plans, diffs, specs): koine_put_context once, then pass its sha256 in
   `context` on later sends. Peers get each blob once; later messages carry only its hash.
 - koine_inbox / koine_thread to read; koine_get_context to fetch a referenced blob.
@@ -38,6 +40,7 @@ def _expected_errors(fn: F) -> F:
     from .blobs import BlobError
     from .compiler import CompileError
     from .llm.base import LLMError
+    from .mail import MailError
 
     @functools.wraps(fn)
     def wrapper(*a: Any, **kw: Any) -> Any:
@@ -47,7 +50,7 @@ def _expected_errors(fn: F) -> F:
             raise ToolError(str(e.args[0]) if e.args else "not found") from None
         except BlobError as e:
             raise ToolError(f"context blob: {e.reason}") from None
-        except (ValueError, OSError, CompileError, LLMError) as e:
+        except (ValueError, OSError, CompileError, LLMError, MailError) as e:
             raise ToolError(str(e)) from None
 
     return wrapper  # type: ignore[return-value]
@@ -76,11 +79,13 @@ def _payload(row: Any) -> dict[str, Any]:
         return {}
 
 
-def build_server(node: Node) -> Any:
+def build_server(node: Node, *, local_files: bool = True) -> Any:
+    """`local_files=False` for remote/hosted servers: tools never read server paths."""
     from mcp.server.mcpserver import MCPServer
     from mcp_types import ToolAnnotations
 
     from . import __version__
+    from .mail import is_email
 
     srv = MCPServer("koine", version=__version__, instructions=INSTRUCTIONS)
     read = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -107,7 +112,13 @@ def build_server(node: Node) -> Any:
     def koine_contacts() -> list[dict[str, Any]]:
         """Known contacts (name, DID, trust level) and groups (@name with members)."""
         rows: list[dict[str, Any]] = [
-            {"name": c.name, "did": c.did, "trust": c.trust, "endpoint": c.endpoint}
+            {
+                "name": c.name,
+                "did": c.did,
+                "trust": c.trust,
+                "endpoint": c.endpoint,
+                "email": c.email,
+            }
             for c in node.store.contacts()
         ]
         for g in node.store.groups():
@@ -122,17 +133,40 @@ def build_server(node: Node) -> Any:
     @srv.tool(annotations=write)
     @_expected_errors
     def koine_send(
-        to: str, text: str, thread: str | None = None, context: list[str] | None = None
+        to: str,
+        text: str,
+        thread: str | None = None,
+        context: list[str] | None = None,
+        subject: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Send a message. `to`: contact name/DID or @group. `thread`: hex id to continue.
-        `context`: sha256s from koine_put_context to reference (pushed once per peer)."""
+        """Send a message. `to`: contact name/DID, @group, or an email address.
+        `thread`: hex id to continue. `context`: sha256s from koine_put_context (sent once
+        per peer). `subject`: email subject when `to` is an email address."""
         th = bytes.fromhex(thread) if thread else None
         attach = blobs_for(context)
         if to.startswith("@"):
             outs = node.send_group(to, text, thread=th, attach=attach)
+        elif is_email(to):
+            outs = [node.send_email(to, text, subject=subject, thread=th, attach=attach)]
         else:
             outs = [node.send_text(to, text, thread=th, attach=attach)]
         return _send_rows(outs)
+
+    @srv.tool(annotations=write)
+    @_expected_errors
+    def koine_check_mail() -> dict[str, Any]:
+        """Fetch new Koine email now: learns senders' keys and routes sealed messages."""
+        res = node.sync_mail()
+        return {
+            "emails": len(res),
+            "packets": sum(len(r.get("packets", [])) for r in res),
+            "new_contacts": [
+                r["peer"]["contact"] for r in res if r.get("peer") and r["peer"].get("added")
+            ],  # fmt: skip
+            "conflicts": [
+                r["peer"]["conflict"] for r in res if r.get("peer") and r["peer"].get("conflict")
+            ],  # fmt: skip
+        }
 
     @srv.tool(annotations=read)
     @_expected_errors
@@ -193,6 +227,8 @@ def build_server(node: Node) -> Any:
         contacts/@groups now. Returns its sha256 for `context` on koine_send."""
         if (content is None) == (path is None):
             raise ValueError("give exactly one of content or path")
+        if path is not None and not local_files:
+            raise ValueError("this server cannot read files; pass the text as `content`")
         if path is not None:
             p = Path(path).expanduser()
             data, name = p.read_bytes(), p.name

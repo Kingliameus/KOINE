@@ -70,3 +70,30 @@ def test_expected_failures_reach_the_model(tmp_path):
         asyncio.run(srv.call_tool("koine_send", {"to": "Mallory", "text": "x"}))
     with pytest.raises(ToolError, match="exactly one"):
         asyncio.run(srv.call_tool("koine_put_context", {}))
+
+
+def test_email_over_mcp(tmp_path):
+    from .helpers import make_mail_pair
+
+    a, b, net = make_mail_pair(tmp_path)
+    sa, sb = build_server(a), build_server(b)
+    first = _call(sa, "koine_send", to="bob@b.example", text="Hi Bob, Alice here.",
+                  subject="Intro")  # fmt: skip
+    assert first[0]["status"] == "emailed"
+    checked = _call(sb, "koine_check_mail")
+    assert checked["emails"] == 1 and checked["packets"] == 0
+    _call(sb, "koine_send", to="alice@a.example", text="Can we meet Tuesday 3pm CT?")
+    got = _call(sa, "koine_check_mail")
+    assert got["packets"] == 1 and got["new_contacts"] == ["Bob"]
+    assert any(c["email"] == "bob@b.example" for c in _call(sa, "koine_contacts"))
+
+
+def test_remote_server_never_reads_paths(tmp_path):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    (a, _, _), _ = make_team(tmp_path)
+    srv = build_server(a, local_files=False)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("server file")
+    with pytest.raises(ToolError, match="cannot read files"):
+        asyncio.run(srv.call_tool("koine_put_context", {"path": str(secret)}))
