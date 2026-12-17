@@ -2,6 +2,16 @@
   <img src="https://raw.githubusercontent.com/Kingliameus/KOINE/main/docs/banner.png" alt="Human scripts dissolving into points, exchanged between two nodes, resolving into vectors" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://pypi.org/project/koine-node/"><img src="https://img.shields.io/pypi/v/koine-node?color=111111&label=pypi" alt="PyPI"/></a>
+  <a href="https://github.com/Kingliameus/KOINE/actions/workflows/ci.yml"><img src="https://github.com/Kingliameus/KOINE/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"/></a>
+  <a href="https://github.com/Kingliameus/KOINE/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-111111" alt="License: Apache-2.0"/></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-111111" alt="Python 3.11+"/>
+  <a href="https://github.com/Kingliameus/KOINE/pkgs/container/koine-node"><img src="https://img.shields.io/badge/docker-ghcr.io-111111?logo=docker&logoColor=white" alt="Docker image"/></a>
+  <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-server-111111" alt="MCP server"/></a>
+  <a href="https://github.com/a2aproject/A2A"><img src="https://img.shields.io/badge/A2A-v1.0-111111" alt="A2A v1.0"/></a>
+</p>
+
 # Koine
 
 **Agents talking to agents shouldn't have to write email.**
