@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS packets (
   id TEXT PRIMARY KEY, direction TEXT NOT NULL, peer TEXT NOT NULL, thread TEXT, reply_to TEXT,
   ts INTEGER, intent TEXT, status TEXT, route TEXT, score REAL, fallback INTEGER DEFAULT 0,
   wire BLOB, wire_bytes INTEGER, english_bytes INTEGER, email_wire_bytes INTEGER, payload TEXT,
-  note TEXT, created_ms INTEGER
+  note TEXT, created_ms INTEGER, blob_bytes INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS packets_thread ON packets(thread);
 CREATE TABLE IF NOT EXISTS threads (
@@ -39,6 +39,18 @@ CREATE TABLE IF NOT EXISTS drafts (
   created_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS nonces (nonce BLOB PRIMARY KEY, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS blobs (
+  sha TEXT PRIMARY KEY, name TEXT, media TEXT, size INTEGER, origin TEXT, created_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS groups (
+  gid TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, origin TEXT, created_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  gid TEXT NOT NULL, ed_pub BLOB NOT NULL, PRIMARY KEY (gid, ed_pub)
+);
+CREATE TABLE IF NOT EXISTS blob_peers (
+  sha TEXT NOT NULL, peer TEXT NOT NULL, created_ms INTEGER, PRIMARY KEY (sha, peer)
+);
 """
 
 
@@ -75,6 +87,8 @@ class Store:
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(packets)")}
         if "email_wire_bytes" not in cols:
             self._db.execute("ALTER TABLE packets ADD COLUMN email_wire_bytes INTEGER")
+        if "blob_bytes" not in cols:
+            self._db.execute("ALTER TABLE packets ADD COLUMN blob_bytes INTEGER DEFAULT 0")
 
     def _x(self, sql: str, args: tuple = ()) -> None:
         with self._lock:
@@ -92,6 +106,65 @@ class Store:
         self._db.close()
 
     # --- contacts --------------------------------------------------------
+    # --- groups ----------------------------------------------------------
+    def put_group(self, gid: str, name: str, members: list[bytes], origin: str) -> str:
+        """Insert or refresh a group; returns the local name (suffixed on a name clash)."""
+        with self._lock:
+            row = self._db.execute("SELECT name FROM groups WHERE gid=?", (gid,)).fetchone()
+            if row is None:
+                clash = self._db.execute("SELECT 1 FROM groups WHERE name=?", (name,)).fetchone()
+                if clash:
+                    name = f"{name}-{gid[:6]}"
+                self._db.execute(
+                    "INSERT INTO groups(gid, name, origin, created_ms) VALUES (?,?,?,?)",
+                    (gid, name, origin, now_ms()),
+                )
+            else:
+                name = row["name"]
+            self._db.execute("DELETE FROM group_members WHERE gid=?", (gid,))
+            self._db.executemany(
+                "INSERT INTO group_members(gid, ed_pub) VALUES (?,?)", [(gid, m) for m in members]
+            )
+            return name
+
+    def group(self, ref: str) -> tuple[sqlite3.Row, list[bytes]] | None:
+        ref = ref.removeprefix("@")
+        row = self._one("SELECT * FROM groups WHERE name=? OR gid=?", (ref, ref))
+        if row is None:
+            return None
+        rows = self._all("SELECT ed_pub FROM group_members WHERE gid=?", (row["gid"],))
+        return row, [r["ed_pub"] for r in rows]
+
+    def groups(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM groups ORDER BY created_ms")
+
+    # --- context blobs ---------------------------------------------------
+    def add_blob(self, sha: str, name: str, media: str, size: int, origin: str) -> None:
+        self._x(
+            "INSERT OR IGNORE INTO blobs(sha, name, media, size, origin, created_ms)"
+            " VALUES (?,?,?,?,?,?)",
+            (sha, name, media, size, origin, now_ms()),
+        )
+
+    def blob(self, sha_prefix: str) -> sqlite3.Row | None:
+        rows = self._all("SELECT * FROM blobs WHERE sha LIKE ? LIMIT 2", (sha_prefix + "%",))
+        return rows[0] if len(rows) == 1 else None
+
+    def blobs(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM blobs ORDER BY created_ms DESC")
+
+    def blob_sent(self, sha: str, peer: str) -> bool:
+        return self._one("SELECT 1 FROM blob_peers WHERE sha=? AND peer=?", (sha, peer)) is not None
+
+    def mark_blob_sent(self, sha: str, peer: str) -> None:
+        self._x(
+            "INSERT OR IGNORE INTO blob_peers(sha, peer, created_ms) VALUES (?,?,?)",
+            (sha, peer, now_ms()),
+        )
+
+    def set_endpoint(self, did: str, endpoint: str) -> None:
+        self._x("UPDATE contacts SET endpoint=? WHERE did=?", (endpoint, did))
+
     def add_contact(self, did: str, ed_pub: bytes, name: str, endpoint: str, trust: str) -> None:
         self._x(
             "INSERT INTO contacts(did, ed_pub, name, endpoint, trust, added_ms)"

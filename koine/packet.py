@@ -63,6 +63,25 @@ class AttachmentRef(BaseModel):
     sha256: bytes = Field(min_length=32, max_length=32)
 
 
+MAX_GROUP = 64
+
+
+class GroupRef(BaseModel):
+    """Audience of a group message, so every member can reply to all (key 11)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    gid: bytes = Field(min_length=16, max_length=16)
+    name: str = Field(min_length=1, max_length=64)
+    members: list[bytes] = Field(min_length=1, max_length=MAX_GROUP)
+
+    @field_validator("members")
+    @classmethod
+    def _pubs(cls, v: list[bytes]) -> list[bytes]:
+        if any(len(m) != 32 for m in v) or len(set(v)) != len(v):
+            raise ValueError("members must be distinct 32-byte Ed25519 keys")
+        return v
+
+
 class SemanticPacket(BaseModel):
     """§4.2 sealed payload."""
 
@@ -79,6 +98,7 @@ class SemanticPacket(BaseModel):
     reply_by: int | None = None
     refs: list[AttachmentRef] = Field(default_factory=list)
     auth: int = Field(default=1, ge=0, le=2)
+    group: GroupRef | None = None
 
     @field_validator("slots")
     @classmethod
@@ -111,11 +131,13 @@ class SemanticPacket(BaseModel):
         if self.refs:
             m[9] = [[r.uri, r.sha256] for r in self.refs]
         m[10] = self.auth
+        if self.group is not None:
+            m[11] = [self.group.gid, self.group.name, list(self.group.members)]
         return m
 
     @classmethod
     def from_wire_map(cls, m: dict[int, Any]) -> SemanticPacket:
-        if not isinstance(m, dict) or any(not isinstance(k, int) or k > 10 for k in m):
+        if not isinstance(m, dict) or any(not isinstance(k, int) or k > 11 for k in m):
             raise ValueError("bad payload map")
         slots = {}
         for k, w in (m.get(3) or {}).items():
@@ -133,6 +155,7 @@ class SemanticPacket(BaseModel):
             reply_by=m.get(8),
             refs=[AttachmentRef(uri=u, sha256=h) for u, h in m.get(9, [])],
             auth=m.get(10, 1),
+            group=GroupRef(gid=m[11][0], name=m[11][1], members=m[11][2]) if 11 in m else None,
         )
 
     def encode(self, compress: bool = True) -> bytes:
@@ -257,6 +280,13 @@ def packet_to_json(pkt: SemanticPacket) -> dict[str, Any]:
         "reply_by": pkt.reply_by,
         "refs": [{"uri": r.uri, "sha256": r.sha256.hex()} for r in pkt.refs],
         "auth": pkt.auth,
+        "group": {
+            "gid": pkt.group.gid.hex(),
+            "name": pkt.group.name,
+            "members": [m.hex() for m in pkt.group.members],
+        }
+        if pkt.group
+        else None,
     }
 
 
@@ -274,4 +304,11 @@ def packet_from_json(d: dict[str, Any]) -> SemanticPacket:
             for r in d.get("refs", [])
         ],
         auth=d.get("auth", 1),
+        group=GroupRef(
+            gid=bytes.fromhex(d["group"]["gid"]),
+            name=d["group"]["name"],
+            members=[bytes.fromhex(m) for m in d["group"]["members"]],
+        )
+        if d.get("group")
+        else None,
     )

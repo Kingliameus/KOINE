@@ -90,6 +90,9 @@ def render_packet(
         miss = missing_values(pkt, text)
         if not miss:
             return Rendered(*_split(text), method=method)
-        req.prompt = f"Your draft omitted these exact values: {miss}. Include each verbatim."
+        req.prompt = (
+            f"Rewrite this draft so it contains each of these exact values verbatim: {miss}\n\n"
+            f"{text}"
+        )
     text = template_render(pkt, sender, recipient)
     return Rendered(*_split(text), method="template", missing=missing_values(pkt, text))

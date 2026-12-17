@@ -1,7 +1,13 @@
 [project]
-name = "koine"
-version = "0.2.0"
+name = "koine-node"
+version = "0.3.0"
 description = "Koine: agent-to-agent semantic packet protocol (signed, sealed, compact)."
+keywords = ["agents", "a2a", "mcp", "protocol", "messaging"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Communications",
+]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -20,7 +26,8 @@ dependencies = [
 [project.optional-dependencies]
 # Canonical Koine-E encoder (nomic-embed-text-v1.5). Pulls torch; opt-in.
 nomic = ["sentence-transformers>=3.0", "einops>=0.7"]
-anthropic = ["anthropic>=0.40"]
+anthropic = ["anthropic>=2.0"]
+mcp = ["mcp>=2.0"]
 
 [project.scripts]
 koine = "koine.cli:app"
@@ -41,6 +48,9 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

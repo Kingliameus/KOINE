@@ -1,4 +1,4 @@
-# Koine M0–M2 report
+# Koine M0–M2 report (+ M3 progress)
 
 **Status:** M0–M2 are built and the kill gate passes on the re-baselined size gate. CI runs lint, tests on Python 3.11 and 3.13, the kill gate and the two-node demo.
 
@@ -112,6 +112,32 @@ To reproduce: `uv run python scripts/killgate.py` (exit code 0 means pass), or `
 - **nomic encoder code path** tested with a fake model (prefix, revision pin, 768→256, norm).
 - **CI:** `.github/workflows/ci.yml`.
 
+## M3 progress (0.3.0)
+
+Built after the M2 report, on request. Token/Solana (§12), alignment (M4) and mesh are **not** built.
+
+| Item | Status | Evidence |
+|---|---|---|
+| `AnthropicProvider` | Built; tested with a fake client. **Not yet run against the live API** (no key in this environment), so gate 2 with a real LLM is unmeasured | Default `claude-opus-5-5`; structured outputs (`output_config.format`, schema in `compiler.api_schema()`); `effort` medium for compile, low for render; server-side refusal fallback; `refusal`/`max_tokens` raise `LLMError` → render falls back to the template |
+| `OllamaProvider` | Built; tested with a mock transport | `/api/chat`, `format` = the same JSON schema, temperature 0 |
+| A2A binding | Built and verified against **a2aproject/A2A v1.0.1** (`a2a.proto`, spec §9) | JSON-RPC `SendMessage`; `Part{raw, mediaType: application/koine+cbor}`; `A2A-Version: 1.0`; `/.well-known/agent-card.json`. A packet round-trips through the A2A endpoint into the scheduler and back (M3 done criterion) |
+| Context blobs | Built | A 27.8 KB plan travels as one 1,668 B sealed, zstd-compressed blob per peer. Each later reference costs about 51 B in the packet |
+| Groups | Built | One compile, one sealed envelope per member, shared thread, reply-all. The audience field adds 16 B + name + ~34 B per member |
+| MCP server | Built; checked over real stdio with the MCP SDK client | 9 tools: send, inbox, thread, put/get context, contacts, drafts, approve, whoami |
+| Docker + release | Image built and run (439 MB, uid 10001, key 0600); compose with Caddy TLS; tag-triggered PyPI + GHCR workflow | Distribution renamed to `koine-node` (the PyPI name `koine` is taken) |
+
+**Dev-team thread** (`tests/test_groups.py::test_dev_team_thread_vs_email`): 3 people, 10 messages, 14.3 KB plan attached to each:
+
+| | bytes |
+|---|---|
+| Koine packets (20 envelopes) | 10,946 |
+| Koine blobs (plan, once per member) | 1,400 |
+| **Koine total** | **12,346** |
+| Email on the wire (re-attaches the plan to every message) | 423,756 |
+| **Ratio** | **34×** |
+
+That ratio grows with plan size and thread length. Single messages without context stay around 2.4×.
+
 ## Spec deviations
 
 1. **Default embedder** is `koine-hash-v1` (emb_id 900, offline). Nomic is opt-in (`uv sync --extra nomic`, `KOINE_EMBEDDER=nomic`). It is pinned to revision `e9b6763023c676ca8431644204f50c2b100d9aab`, but the real model has **not been run**.
@@ -124,10 +150,17 @@ To reproduce: `uv run python scripts/killgate.py` (exit code 0 means pass), or `
 8. **`auto_ack`** also files the inform in the human inbox.
 9. **Packet id** = SHA-256(wire)[:16]. Rendering happens after the 202.
 10. **Extra CLI commands:** `whoami`, `drafts`, `contact list|block`.
+11. **Payload key 11 `group`** = [gid, name, member keys]. Receivers record a group only when both the sender and the receiver are members.
+12. **A2A errors:** Koine rejections come back as JSON-RPC `-32602` with `data.koine_status` (401/402/409/...). A missing `A2A-Version` header means 0.3 (per spec), so it is answered with `VersionNotSupportedError`.
+13. **Blobs are accepted only from known, unblocked contacts.** They are rate-limited like packets and capped at 16 MB.
+14. **Group broadcasts are filed but not auto-acked.**
+15. **Email baseline counts attachments** (base64 MIME) when a packet references blobs.
 
 ## Known limits
 
-- MockProvider only. Anthropic and Ollama providers are stubs (M3).
+- The Anthropic and Ollama providers have not been run against live services. Gate 2 is still measured with the MockProvider (circular: its extractor wrote the corpus annotations).
+- Blobs are stored in plaintext at rest (0600, in a 0700 dir), like the SQLite store. There is no garbage collection yet.
+- Group membership is visible to every member (by design, for reply-all).
 - Routing in the hash space is effectively intent-gated.
-- Plain HTTP between nodes: payloads are sealed, but envelope metadata (keys, timestamp, size) is visible. Put TLS in front for anything beyond localhost.
+- Plain HTTP between nodes: payloads are sealed, but envelope metadata (keys, timestamp, size) is visible. Use TLS (`deploy/docker-compose.yml` ships Caddy) for anything beyond localhost.
 - No LICENSE file. Choosing one is the owner's decision.

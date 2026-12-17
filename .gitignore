@@ -11,3 +11,4 @@ build/
 *.sqlite
 *.db
 /tmp-demo/
+deploy/.env

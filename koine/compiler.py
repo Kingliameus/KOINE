@@ -14,22 +14,29 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .embed import EmbeddingSpace
 from .llm.base import LLMProvider, LLMRequest
-from .packet import GIST_MAX, Intent, SemanticPacket
+from .packet import GIST_MAX, SLOT_NAMES, Intent, SemanticPacket
 from .slots import Slot
 
-SYSTEM_PROMPT = """You compile a business email into a Koine semantic packet.
-Return ONLY JSON matching the schema.
-- intent: one of {intents}.
-- slots: every hard fact (dates/times with IANA tz, durations in seconds, money as decimal
-  string + ISO 4217 code, people/orgs, places, reference ids, quantities, short topic).
-  Resolve relative dates against the reference time {ref} ({tz}).
-- gist: <= 280 chars of residual nuance NOT captured by slots. Refer to slots as {{name}};
-  never restate slot values. Drop greetings, sign-offs and pleasantries.
-- urgency 0-3; reply_by ISO-8601 or null."""
+SYSTEM_PROMPT = """You compile one business message into a Koine semantic packet.
+Return ONLY JSON matching the schema. Reference time: {ref} (default zone {tz}).
+- intent: the sender's main act, one of {intents}.
+- slots: one entry per hard fact. Prefer these names (codebook, 1 byte on the wire):
+  {names}. Use name2 for a second fact of the same kind (when2, amount2).
+  t=datetime: value "YYYY-MM-DDTHH:MM" local to tz (IANA, e.g. America/Chicago),
+    or "YYYY-MM-DD" with tz null for a date without a time. Resolve relative dates.
+  t=duration: seconds. t=money: amount as a plain decimal string ("40000", "1250.50")
+    and ISO 4217 ccy. t=qty: decimal value + unit ("%", "units"). t=entity: person or
+    org name, role if stated. t=place: location. t=ref: ids, invoice/PO/ticket numbers,
+    URLs, commit SHAs, file paths. t=text: short topic (<= 140 chars) under name "topic".
+  Copy names, ids and numbers exactly as written.
+- gist: <= 280 chars of residual nuance NOT captured by slots, in the sender's voice.
+  Refer to slots as {{name}}; never restate slot values. Drop greetings, sign-offs,
+  pleasantries.
+- urgency: 0 none, 1 soon, 2 today, 3 now. reply_by: ISO-8601 deadline or null."""
 
 
 class CompilerOutput(BaseModel):
@@ -39,6 +46,62 @@ class CompilerOutput(BaseModel):
     gist: str = Field(default="", max_length=GIST_MAX)
     urgency: int = Field(default=0, ge=0, le=3)
     reply_by: str | None = None
+
+    @field_validator("slots", mode="before")
+    @classmethod
+    def _slot_list(cls, v: Any) -> Any:
+        # Structured-output form: [{"name": ..., "slot": {...}}] → {name: slot}
+        if isinstance(v, list):
+            out: dict[str, Any] = {}
+            for item in v:
+                if not isinstance(item, dict) or "name" not in item or "slot" not in item:
+                    raise ValueError("slot list items need 'name' and 'slot'")
+                if item["name"] in out:
+                    raise ValueError(f"duplicate slot name {item['name']!r}")
+                out[item["name"]] = {k: x for k, x in item["slot"].items() if x is not None}
+            return out
+        return v
+
+
+def _obj(props: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": props,
+        "required": list(props),
+        "additionalProperties": False,
+    }
+
+
+_STR = {"type": "string"}
+_OPT_STR = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+
+def api_schema() -> dict[str, Any]:
+    """CompilerOutput as a JSON schema that LLM structured-output modes accept.
+
+    Constraints those modes reject (maps with typed values, maxLength, minimum) are
+    replaced by a slot list and enforced by pydantic after the call.
+    """
+    slot_types = [
+        _obj({"t": {"const": "datetime"}, "value": _STR, "tz": _OPT_STR}),
+        _obj({"t": {"const": "duration"}, "seconds": {"type": "integer"}}),
+        _obj({"t": {"const": "money"}, "amount": _STR, "ccy": _STR}),
+        _obj({"t": {"const": "entity"}, "name": _STR, "did": _OPT_STR, "role": _OPT_STR}),
+        _obj({"t": {"const": "place"}, "name": _STR}),
+        _obj({"t": {"const": "ref"}, "value": _STR}),
+        _obj({"t": {"const": "qty"}, "value": _STR, "unit": _STR}),
+        _obj({"t": {"const": "text"}, "value": _STR}),
+    ]
+    slot_item = _obj({"name": _STR, "slot": {"anyOf": slot_types}})
+    return _obj(
+        {
+            "intent": {"type": "string", "enum": [i.name for i in Intent]},
+            "slots": {"type": "array", "items": slot_item},
+            "gist": _STR,
+            "urgency": {"type": "integer", "enum": [0, 1, 2, 3]},
+            "reply_by": _OPT_STR,
+        }
+    )
 
 
 class CompileError(Exception):
@@ -103,10 +166,13 @@ def compile_message(
     req = LLMRequest(
         task="compile",
         system=SYSTEM_PROMPT.format(
-            intents=", ".join(i.name for i in Intent), ref=ref.isoformat(), tz=ctx.default_tz
+            intents=", ".join(i.name for i in Intent),
+            names=", ".join(SLOT_NAMES),
+            ref=ref.isoformat(),
+            tz=ctx.default_tz,
         ),
         prompt=text,
-        json_schema=CompilerOutput.model_json_schema(),
+        json_schema=api_schema(),
         context={"text": text, "ref_time": ref, "default_tz": ctx.default_tz},
     )
     last: Exception | None = None

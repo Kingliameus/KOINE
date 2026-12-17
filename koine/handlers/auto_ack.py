@@ -11,7 +11,10 @@ if TYPE_CHECKING:
 
 
 class AutoAck(Handler):
-    """Replies `ack` to `inform` packets from trusted contacts (and still files them)."""
+    """Replies `ack` to `inform` packets from trusted contacts (and still files them).
+
+    Group broadcasts are filed but not acked: N members acking every update is noise.
+    """
 
     name = "auto_ack"
     intents = frozenset({Intent.inform})
@@ -24,6 +27,8 @@ class AutoAck(Handler):
         return bool(d.contact and d.contact.trusted and d.pkt.intent == Intent.inform)
 
     def handle(self, d: DecodedPacket, node: Node) -> HandlerResult:
+        if d.pkt.group is not None:
+            return HandlerResult("filed (group broadcast, no ack)", [])
         ack = SemanticPacket(
             thread=d.pkt.thread,
             reply_to=bytes.fromhex(d.id),
