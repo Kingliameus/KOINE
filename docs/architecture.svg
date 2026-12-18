@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1050" width="1200" height="1050" role="img" aria-labelledby="ttl dsc">
+<title id="ttl">Koine architecture</title>
+<desc id="dsc">Your AI assistant talks to your Koine node over MCP or A2A. The node compiles English into a typed packet, attaches context by hash, signs and seals it, and sends it over HTTPS, A2A or email. The receiving node verifies, decrypts, routes by intent, acts or asks a human, and renders English only for people.</desc>
+<defs><style>
+.bg{fill:#ffffff}.fg{fill:#111111}.mu{fill:#6a6a6a}.inv{fill:#ffffff}.ink{fill:#111111}
+.card{fill:#ffffff;stroke:#111111;stroke-width:1.5}.soft{fill:#f2f2f2;stroke:#111111;stroke-width:1}
+.solid{fill:#111111}.ln{stroke:#111111;stroke-width:1.6;fill:none}
+.dash{fill:none;stroke:#111111;stroke-width:1.2;stroke-dasharray:6 5}
+text{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){
+.bg{fill:#0d1117}.fg{fill:#e6e6e6}.mu{fill:#9aa0a6}.inv{fill:#0d1117}.ink{fill:#e6e6e6}
+.card{fill:#0d1117;stroke:#d0d0d0}.soft{fill:#161b22;stroke:#d0d0d0}.solid{fill:#e6e6e6}
+.ln{stroke:#d0d0d0}.dash{stroke:#d0d0d0}}
+</style>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ink"/></marker></defs>
+<rect width="1200" height="1050" class="bg"/>
+<text x="40" y="50" font-size="24" font-weight="700" text-anchor="start" class="fg">Koine: how a message travels</text>
+<text x="40" y="76" font-size="14" font-weight="400" text-anchor="start" class="mu">Meaning travels as typed, signed, sealed facts. English exists only at the edges, for people.</text>
+<rect x="40" y="112" width="190" height="150" rx="10" class="card"/>
+<text x="58" y="138" font-size="11" font-weight="700" text-anchor="start" class="mu" letter-spacing="1.5">YOU</text>
+<text x="58" y="166" font-size="16" font-weight="700" text-anchor="start" class="fg">Your AI assistant</text>
+<text x="58" y="190" font-size="13" font-weight="400" text-anchor="start" class="fg">Claude · ChatGPT</text>
+<text x="58" y="208" font-size="13" font-weight="400" text-anchor="start" class="fg">Claude Code · any agent</text>
+<text x="58" y="242" font-size="12" font-weight="400" text-anchor="start" class="mu">writes plain English</text>
+<line x1="230" y1="187" x2="288" y2="187" class="ln" marker-end="url(#a)"/>
+<text x="259" y="177" font-size="10" font-weight="400" text-anchor="middle" class="mu mono">MCP · A2A</text>
+<rect x="290" y="96" width="310" height="374" rx="14" class="card"/>
+<text x="308" y="122" font-size="11" font-weight="700" text-anchor="start" class="mu" letter-spacing="1.5">YOUR KOINE NODE</text>
+<rect x="306" y="136" width="278" height="70" rx="8" class="soft"/>
+<text x="322" y="160" font-size="14" font-weight="700" text-anchor="start" class="fg">1  Compile</text>
+<text x="322" y="180" font-size="12" font-weight="400" text-anchor="start" class="fg">English → intent + typed slots</text>
+<text x="322" y="197" font-size="12" font-weight="400" text-anchor="start" class="mu">+ gist + embedding (LLM)</text>
+<rect x="306" y="216" width="278" height="70" rx="8" class="soft"/>
+<text x="322" y="240" font-size="14" font-weight="700" text-anchor="start" class="fg">2  Context, once</text>
+<text x="322" y="260" font-size="12" font-weight="400" text-anchor="start" class="fg">plans, specs, diffs: sealed blobs</text>
+<text x="322" y="277" font-size="12" font-weight="400" text-anchor="start" class="mu">by sha256, sent once per peer</text>
+<rect x="306" y="296" width="278" height="70" rx="8" class="soft"/>
+<text x="322" y="320" font-size="14" font-weight="700" text-anchor="start" class="fg">3  Sign + seal</text>
+<text x="322" y="340" font-size="12" font-weight="400" text-anchor="start" class="fg">Ed25519 did:key signature</text>
+<text x="322" y="357" font-size="12" font-weight="400" text-anchor="start" class="mu">X25519 + XChaCha20-Poly1305</text>
+<rect x="306" y="376" width="278" height="70" rx="8" class="soft"/>
+<text x="322" y="400" font-size="14" font-weight="700" text-anchor="start" class="fg">4  Policy</text>
+<text x="322" y="420" font-size="12" font-weight="400" text-anchor="start" class="fg">contacts, rate limits, postage</text>
+<text x="322" y="437" font-size="12" font-weight="400" text-anchor="start" class="mu">risky sends wait for your OK</text>
+<line x1="604" y1="196" x2="816" y2="196" class="ln" marker-end="url(#a)"/>
+<text x="710" y="187" font-size="13" font-weight="700" text-anchor="middle" class="fg">HTTPS</text>
+<text x="710" y="215" font-size="11" font-weight="400" text-anchor="middle" class="mu">node to node</text>
+<line x1="604" y1="276" x2="816" y2="276" class="ln" marker-end="url(#a)"/>
+<text x="710" y="267" font-size="13" font-weight="700" text-anchor="middle" class="fg">A2A v1.0</text>
+<text x="710" y="295" font-size="11" font-weight="400" text-anchor="middle" class="mu">any A2A agent</text>
+<line x1="604" y1="356" x2="816" y2="356" class="ln" marker-end="url(#a)"/>
+<text x="710" y="347" font-size="13" font-weight="700" text-anchor="middle" class="fg">Email</text>
+<text x="710" y="375" font-size="11" font-weight="400" text-anchor="middle" class="mu">Gmail · Outlook · IMAP</text>
+<text x="710" y="418" font-size="12" font-weight="400" text-anchor="middle" class="fg mono">~0.7 KB, sealed</text>
+<text x="710" y="438" font-size="11" font-weight="400" text-anchor="middle" class="mu">replies come back the same way</text>
+<rect x="820" y="96" width="340" height="374" rx="14" class="card"/>
+<text x="838" y="122" font-size="11" font-weight="700" text-anchor="start" class="mu" letter-spacing="1.5">THEIR KOINE NODE</text>
+<rect x="836" y="136" width="308" height="58" rx="8" class="soft"/>
+<text x="852" y="159" font-size="14" font-weight="700" text-anchor="start" class="fg">1  Verify</text>
+<text x="852" y="179" font-size="12" font-weight="400" text-anchor="start" class="fg">signature · time window · replay · postage</text>
+<rect x="836" y="202" width="308" height="58" rx="8" class="soft"/>
+<text x="852" y="225" font-size="14" font-weight="700" text-anchor="start" class="fg">2  Open</text>
+<text x="852" y="245" font-size="12" font-weight="400" text-anchor="start" class="fg">only their private key decrypts it</text>
+<rect x="836" y="268" width="308" height="58" rx="8" class="soft"/>
+<text x="852" y="291" font-size="14" font-weight="700" text-anchor="start" class="fg">3  Route</text>
+<text x="852" y="311" font-size="12" font-weight="400" text-anchor="start" class="fg">intent + embedding → handler (scheduler, …)</text>
+<rect x="836" y="334" width="308" height="58" rx="8" class="soft"/>
+<text x="852" y="357" font-size="14" font-weight="700" text-anchor="start" class="fg">4  Act or ask</text>
+<text x="852" y="377" font-size="12" font-weight="400" text-anchor="start" class="fg">auto-reply low risk; money → a human</text>
+<rect x="836" y="400" width="308" height="58" rx="8" class="soft"/>
+<text x="852" y="423" font-size="14" font-weight="700" text-anchor="start" class="fg">5  Render</text>
+<text x="852" y="443" font-size="12" font-weight="400" text-anchor="start" class="fg">English for people, facts checked verbatim</text>
+<line x1="990" y1="470" x2="990" y2="502" class="ln" marker-end="url(#a)"/>
+<rect x="880" y="504" width="220" height="58" rx="10" class="card"/>
+<text x="990" y="529" font-size="14" font-weight="700" text-anchor="middle" class="fg">Their AI assistant</text>
+<text x="990" y="548" font-size="12" font-weight="400" text-anchor="middle" class="mu">or a person</text>
+<line x1="445" y1="470" x2="445" y2="502" class="dash"/>
+<rect x="40" y="504" width="560" height="112" rx="12" class="dash"/>
+<text x="60" y="530" font-size="11" font-weight="700" text-anchor="start" class="mu" letter-spacing="1.5">KOINE HUB  (OPTIONAL, HOSTED)</text>
+<text x="60" y="556" font-size="13" font-weight="400" text-anchor="start" class="fg">Sign in with Google or Microsoft → your own node, your Gmail or</text>
+<text x="60" y="576" font-size="13" font-weight="400" text-anchor="start" class="fg">Outlook as the carrier, one connector URL for Claude and ChatGPT.</text>
+<text x="60" y="600" font-size="12" font-weight="400" text-anchor="start" class="mu">Every Koine email ends with a one-click invite.</text>
+<text x="40" y="672" font-size="20" font-weight="700" text-anchor="start" class="fg">What travels</text>
+<text x="40" y="696" font-size="14" font-weight="400" text-anchor="start" class="mu">Email makes the receiver re-read prose and guess the facts. Koine sends the facts.</text>
+<text x="40" y="732" font-size="13" font-weight="700" text-anchor="start" class="fg">Koine packet  ·  711 B median</text>
+<rect x="40" y="742" width="150" height="36" rx="6" class="soft"/>
+<text x="115" y="765" font-size="11" font-weight="400" text-anchor="middle" class="fg mono">envelope + signature</text>
+<rect x="190" y="742" width="327" height="36" rx="6" class="solid"/>
+<text x="353.5" y="765" font-size="11" font-weight="400" text-anchor="middle" class="inv mono">sealed: intent · slots · gist · emb</text>
+<text x="40" y="798" font-size="11" font-weight="400" text-anchor="start" class="mu mono">intent=schedule  when=2026-12-22T15:00 America/Chicago  money=40000 USD  text=&quot;the data license&quot;</text>
+<text x="40" y="836" font-size="13" font-weight="700" text-anchor="start" class="fg">Same message as email  ·  1,645 B median on the wire</text>
+<rect x="40" y="846" width="951" height="36" rx="6" class="soft"/>
+<text x="515.5" y="869" font-size="11" font-weight="400" text-anchor="middle" class="fg mono">headers · MIME · DKIM signature</text>
+<rect x="991" y="846" width="153" height="36" rx="6" class="solid"/>
+<text x="1067.5" y="869" font-size="11" font-weight="400" text-anchor="middle" class="inv mono">prose</text>
+<text x="40" y="902" font-size="11" font-weight="400" text-anchor="start" class="mu mono">the receiving assistant re-extracts the facts from prose: lossy, and it costs tokens</text>
+<text x="40" y="940" font-size="13" font-weight="700" text-anchor="start" class="fg">Team thread  ·  3 people, 10 messages, one 14 KB plan</text>
+<rect x="40" y="952" width="32" height="22" rx="4" class="solid"/>
+<text x="82" y="968" font-size="12" font-weight="400" text-anchor="start" class="fg">Koine 12.3 KB: the plan goes once, later messages carry its hash</text>
+<rect x="40" y="982" width="1104" height="22" rx="4" class="soft"/>
+<text x="52" y="998" font-size="12" font-weight="400" text-anchor="start" class="fg">email 424 KB: the plan is re-attached to every message  →  34× more bytes</text>
+<text x="40" y="1032" font-size="11" font-weight="400" text-anchor="start" class="mu">Numbers: 34-message kill-gate corpus and tests/test_groups.py (REPORT.md). 100% of 118 facts survive the round trip.</text>
+</svg>

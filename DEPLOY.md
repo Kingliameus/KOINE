@@ -95,6 +95,8 @@ Signup is the connect step: a user pastes `https://<hub>/mcp` into Claude, click
 *Continue with Google*. The account, node and mailbox are created and Claude is approved in the
 same pass. Emails sent through the hub end with `Get it in one click: https://<hub>/?from=mail`.
 
+Step-by-step checklist (server, Google and Microsoft apps, first connect, payments, public launch): [`docs/LAUNCH.md`](docs/LAUNCH.md).
+
 ```bash
 cp deploy/hub/.env.example deploy/hub/.env      # domain, operator, sign-in apps, LLM key
 docker compose -f deploy/hub/docker-compose.yml up -d
