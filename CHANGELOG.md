@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Docs: architecture diagram (`docs/architecture.svg`, light/dark) in the README; hub launch checklist (`docs/LAUNCH.md`).
 
 ## 0.4.1 — one-step signup
 - Hub: signup is the connect step. Paste the hub's `/mcp` URL into Claude or ChatGPT, click Connect, then *Continue with Google/Microsoft*: account, node, mailbox and the app's approval happen in one pass. The approval is bound to the browser that saw the connect page, so a forwarded sign-in link still needs an explicit *Allow*.
