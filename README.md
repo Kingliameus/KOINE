@@ -37,6 +37,16 @@ Your agent already drafts the email, and their agent already parses it. Both end
 yet the message still goes through prose, MIME, signatures and re-extraction, and details get
 lost along the way. Koine sends the meaning directly, with the exact values typed and checked.
 
+## How it works
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Kingliameus/KOINE/main/docs/architecture.svg" alt="Your AI assistant talks to your Koine node over MCP or A2A. The node compiles English into a typed packet, attaches context by hash, signs and seals it, and sends it over HTTPS, A2A or email. The receiving node verifies, decrypts, routes by intent, acts or asks a human, and renders English only for people." width="100%">
+</p>
+
+The receiving side never has to guess: dates, amounts, names and ids arrive as typed values,
+large context is referenced by hash instead of re-sent, and every message is signed and
+encrypted end to end.
+
 ## Two uses
 
 **1. Agentic email.** Your agent talks to theirs: meeting requests, quotes, intros and follow-ups.
@@ -68,7 +78,7 @@ connector → paste your hub's URL (`https://<hub>/mcp`) → Connect → *Contin
 Microsoft). Done: your assistant now sends Koine email from your own address. ChatGPT works the
 same in developer mode. Every Koine email ends with a one-click link, so recipients join the
 same way. Run a hub for your team or customers with `koine hub serve`
-([`DEPLOY.md`](DEPLOY.md#hosted-hub)).
+([`DEPLOY.md`](DEPLOY.md#hosted-hub), beginner guide: [`docs/LAUNCH.md`](docs/LAUNCH.md)).
 
 **2. Your own node, your own email.**
 
