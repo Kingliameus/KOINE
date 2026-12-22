@@ -3,7 +3,12 @@
 ## Unreleased
 - Docs: architecture diagram (`docs/architecture.svg`, light/dark) in the README; beginner launch guide (`docs/LAUNCH.md`: server, Google, Microsoft, Anthropic, connect, payments, public launch).
 
-## 0.4.1 — one-step signup
+## 0.4.1 — one-step signup, no API key
+- No API key needed: `koine_send` takes `packet` (intent, slots, gist) filled by the calling
+  assistant, so a Claude or ChatGPT subscription does the language work and the node makes no
+  LLM call. New provider `none` (`KOINE_LLM=none`): plain-text sends are refused with a hint to
+  fill `packet`; received packets render by the deterministic template. Hubs default to it
+  (`KOINE_HUB_LLM=none`). `koine_inbox` rows include the typed `slots` and `gist`.
 - Hub: signup is the connect step. Paste the hub's `/mcp` URL into Claude or ChatGPT, click Connect, then *Continue with Google/Microsoft*: account, node, mailbox and the app's approval happen in one pass. The approval is bound to the browser that saw the connect page, so a forwarded sign-in link still needs an explicit *Allow*.
 - Hub: emails end with "Get it in one click: {hub}/?from=mail"; the landing page greets people who arrive from one and leads with the connector URL.
 - Hub dashboard: a ✓ checklist (signed in, email, connected apps), *Disconnect* per app.

@@ -447,8 +447,9 @@ class Hub:
             "<li>Message text you send or receive is processed by the hub's language model "
             f"provider (<code>{escape(llm)}</code>) to turn it into typed facts and back into "
             "English.</li>"
-            if llm != "mock"
-            else ""
+            if llm not in ("mock", "none")
+            else "<li>Your own AI assistant (Claude, ChatGPT) turns your messages into typed "
+            "facts; this hub runs no language model on your text.</li>"
         )
         return page(
             "Privacy",

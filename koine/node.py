@@ -26,7 +26,7 @@ from . import PROTOCOL_VERSION, __version__, a2a, blobs, mail
 from .a2a import A2A_PATH, AutoTransport
 from .baseline import email_wire_bytes
 from .blobs import Blob, BlobDir, BlobError, make_blob
-from .compiler import CompileContext, compile_message
+from .compiler import CompileContext, CompilerOutput, compile_fields, compile_message
 from .config import AVAILABILITY, DB, KEYFILE, NodeConfig
 from .crypto import build_envelope, open_envelope
 from .embed import default_emb_id, get_space
@@ -55,6 +55,7 @@ from .store import Contact, Store
 from .transport import SendResult, Transport
 
 log = logging.getLogger("koine.node")
+Fields = CompilerOutput | dict[str, Any]  # caller-extracted facts (MCP `packet`)
 
 
 @dataclass
@@ -149,8 +150,12 @@ class Node:
 
     # --- outbound --------------------------------------------------------
     def compile(self, text: str, thread: bytes | None = None, reply_to: bytes | None = None,
-                auth: int = 0) -> SemanticPacket:  # fmt: skip
+                auth: int = 0, fields: Fields | None = None) -> SemanticPacket:  # fmt: skip
+        """`fields`: facts the calling agent already extracted (MCP `packet`). Then no LLM
+        runs here, so a Claude or ChatGPT subscription does the language work."""
         ctx = CompileContext(default_tz=self.config.tz, thread=thread, reply_to=reply_to, auth=auth)
+        if fields is not None:
+            return compile_fields(fields, self.space, ctx)
         return compile_message(text, self.provider, self.space, ctx)
 
     def send_text(
@@ -160,14 +165,15 @@ class Node:
         thread: bytes | None = None,
         refs: list[AttachmentRef] | None = None,
         attach: list[Blob] | None = None,
+        fields: Fields | None = None,
     ) -> SendOutcome:
         """Compile and send to one contact (or an email address). `attach` blobs are
         pushed first (deduped); over email they ride in the same message."""
         if mail.is_email(to):  # addressed by email: it goes by email, Koine rides along
-            return self.send_email(to, text, thread=thread, attach=attach)
+            return self.send_email(to, text, thread=thread, attach=attach, fields=fields)
         c = self.contact(to)
+        pkt = self.compile(text, thread=thread, auth=0, fields=fields)
         moved = sum(self.share(c.did, b) for b in attach or [])
-        pkt = self.compile(text, thread=thread, auth=0)
         pkt.refs = list(refs or []) + [b.ref() for b in attach or []]
         return self.send_packet(
             c, pkt, status="sent", english=(subject_for(pkt), text), blob_bytes=moved
@@ -194,10 +200,11 @@ class Node:
         text: str,
         thread: bytes | None = None,
         attach: list[Blob] | None = None,
+        fields: Fields | None = None,
     ) -> list[SendOutcome]:
         """Compile once, then seal and send one envelope per member on a shared thread."""
         g = self.group_ref(name)
-        pkt = self.compile(text, thread=thread, auth=0)
+        pkt = self.compile(text, thread=thread, auth=0, fields=fields)
         pkt.refs = [b.ref() for b in attach or []]
         pkt.group = g
         outs = []
@@ -478,12 +485,13 @@ class Node:
         subject: str | None = None,
         thread: bytes | None = None,
         attach: list[Blob] | None = None,
+        fields: Fields | None = None,
     ) -> SendOutcome:
         """Email `to`. Koine recipients (key known) get the sealed packet attached; anyone
         else gets a normal email whose signed header introduces this node."""
         to = mail.norm_addr(to)
         mb = self._mailbox()
-        pkt = self.compile(text, thread=thread, auth=0)
+        pkt = self.compile(text, thread=thread, auth=0, fields=fields)
         pkt.refs = [b.ref() for b in attach or []]
         subject = subject or subject_for(pkt)
         c = self.store.contact_by_email(to) or self._promote_mail_peer(to)

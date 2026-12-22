@@ -30,9 +30,28 @@ class LLMProvider(ABC):
     def complete(self, req: LLMRequest) -> str: ...
 
 
+NO_LLM_HINT = (
+    "this node has no language model of its own: fill `packet` (intent, slots, gist) "
+    "yourself and send again"
+)
+
+
+class NoLLM(LLMProvider):
+    """No server-side model: the agent calling the node fills packets itself (MCP
+    `packet`), so the node never makes a billed API call. Rendering falls back to the
+    deterministic template."""
+
+    name = "none"
+
+    def complete(self, req: LLMRequest) -> str:
+        raise LLMError(NO_LLM_HINT)
+
+
 def get_provider(name: str | None = None) -> LLMProvider:
-    """`KOINE_LLM` = mock (default) | anthropic | ollama."""
+    """`KOINE_LLM` = mock (default) | none | anthropic | ollama."""
     name = (name or os.environ.get("KOINE_LLM") or "mock").lower()
+    if name == "none":
+        return NoLLM()
     if name == "mock":
         from .mock import MockProvider
 

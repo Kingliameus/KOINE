@@ -132,6 +132,14 @@ class ClientTransport(Transport):
                           "application/koine-blob+cbor")  # fmt: skip
 
 
+# What the user's own Claude fills in: the hub runs no language model by default.
+PK = {"intent": "inform", "gist": "Launch update."}
+
+
+def mail_args(text: str) -> dict:
+    return {"to": "sam@example.org", "text": text, "packet": PK}
+
+
 @pytest.fixture
 def hub(tmp_path):
     idp = FakeIdP()
@@ -430,7 +438,7 @@ def test_connect_link_from_elsewhere_still_asks(hub):
 def test_email_footer_invites_recipients(hub):
     login(hub)
     tok = mcp_token(hub)["access_token"]
-    result(call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "Hi Sam."}))
+    result(call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "Hi Sam.", "packet": PK}))
     raw = base64.urlsafe_b64decode(hub.idp.gmail_sent[-1]["raw"] + "==")
     body = email.message_from_bytes(raw, policy=email.policy.default).get_body(("plain",))
     assert f"Get it in one click: {BASE}/?from=mail" in body.get_content()
@@ -474,8 +482,7 @@ def test_send_email_through_gmail_and_refresh(hub):
     login(hub)
     uid = uid_of(hub)
     tok = mcp_token(hub)["access_token"]
-    rows = result(call(hub, tok, "koine_send", {"to": "sam@example.org",
-                                                "text": "Launch moved to Friday."}))  # fmt: skip
+    rows = result(call(hub, tok, "koine_send", mail_args("Launch moved to Friday.")))
     assert rows[0]["status"] == "emailed"
     sent = hub.idp.gmail_sent[-1]
     raw = base64.urlsafe_b64decode(sent["raw"] + "==")
@@ -483,13 +490,13 @@ def test_send_email_through_gmail_and_refresh(hub):
     # expire the stored access token: the next send refreshes it first
     refresh, access, _ = hub.hub.db.mail_tokens(uid)
     hub.hub.db.put_mail_tokens(uid, None, access, 0)
-    result(call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "One more thing."}))
+    result(call(hub, tok, "koine_send", mail_args("One more thing.")))
     assert hub.idp.gmail_sent[-1]["auth"] != sent["auth"]
     assert hub.hub.db.mail_tokens(uid)[0] == refresh  # not rotated: kept
     # refresh revoked at Google: mail turns off, the tool says why
     hub.hub.db.put_mail_tokens(uid, None, access, 0)
     hub.idp.refresh_fails = True
-    rows = result(call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "Hello?"}))
+    rows = result(call(hub, tok, "koine_send", mail_args("Hello?")))
     assert rows[0]["status"] == "failed" and "sign in" in json.dumps(rows)
     assert hub.hub.db.user(uid)["mail"] == 0
 
@@ -522,3 +529,20 @@ def test_hub_config_from_env(tmp_path):
     for bad in ("http://koine.example.com", "https://x.example/path", ""):
         with pytest.raises(ValueError):
             HubConfig.from_env({**env, "KOINE_HUB_URL": bad})
+
+
+def test_hub_runs_no_llm_by_default(hub):
+    """Claude/ChatGPT subscriptions do the language work: the hub never calls an API."""
+    assert hub.cfg.llm == "none"
+    login(hub)
+    tok = mcp_token(hub)["access_token"]
+    r = call(hub, tok, "koine_send", {"to": "sam@example.org", "text": "Hi Sam."})
+    assert "fill `packet`" in r.text  # plain text alone: the tool says how to fix it
+    rows = result(call(hub, tok, "koine_send", {
+        "to": "sam@example.org", "text": "Launch is Friday at 10am, budget $40,000.",
+        "packet": {"intent": "inform", "gist": "Launch is {when}, budget {amount}.", "slots": {
+            "when": {"t": "datetime", "value": "2027-01-08T10:00", "tz": "America/Chicago"},
+            "amount": {"t": "money", "amount": "40000", "ccy": "USD"}}}}))  # fmt: skip
+    assert rows[0]["status"] == "emailed"
+    hub.cookies.clear()
+    assert "runs no language model" in hub.get("/privacy").text

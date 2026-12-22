@@ -4,8 +4,8 @@ This guide puts a Koine hub online. When it's done, anyone can add Koine to Clau
 in two clicks and send email through it. You do the setup once.
 
 - **Time:** about 2 hours for Part A, spread over a day (DNS can take a while).
-- **Cost:** a small server (about $5–12 a month), a domain (about $10–15 a year), and
-  Anthropic API usage (pay as you go).
+- **Cost:** a small server (about $5–12 a month) and a domain (about $10–15 a year). No AI
+  bill: each user's own Claude or ChatGPT subscription does the language work.
 - **Order:** Part A launches free to up to 100 testers. Part B gets payments ready. Part C is
   the public launch. You can stop after Part A and test for as long as you like.
 
@@ -20,7 +20,7 @@ Tick the boxes as you go: open this file on GitHub and click the pencil icon to 
   | Server IP address and password | Step 2 |
   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Step 4 |
   | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Step 5 |
-  | `ANTHROPIC_API_KEY` | Step 6 |
+  | `ANTHROPIC_API_KEY` (optional, usually skipped) | Step 6 |
 
 - [ ] Secrets, keys and passwords go only in that notes file (or a password manager) and in
       the server's settings file. Never paste them into GitHub, email or a chat.
@@ -203,17 +203,20 @@ can skip it now and come back later.
 
 **You should see:** 7 permissions under **API permissions**.
 
-## Step 6. Anthropic API key (5 min)
+## Step 6. Anthropic API key (optional: skip it)
 
-The hub uses Claude to turn messages into Koine packets and back.
+**You don't need this.** The hub runs no AI model of its own: when someone uses Koine from
+Claude or ChatGPT, their own assistant turns the message into Koine's typed facts, on their own
+subscription. So the hub costs you nothing per message.
 
-- [ ] **1.** Go to `https://console.anthropic.com` and sign up or sign in. (It may open as
-      `platform.claude.com`. Same place.)
-- [ ] **2.** **Settings** → **Billing**: add a card and buy some credits (for example $10).
-- [ ] **3.** **Settings** → **Limits**: set a **monthly spend limit** you're comfortable with.
-- [ ] **4.** **Settings** → **API keys** → **Create key**. Name it `koine-hub` → **Create**.
-- [ ] **5.** Copy the key (it starts with `sk-ant-`) into your notes as `ANTHROPIC_API_KEY`.
-      It's shown only once.
+Only get a key if you want the hub to also handle agents that send plain text alone. Then:
+
+- [ ] **1.** Go to `https://console.anthropic.com` (it may open as `platform.claude.com`), sign
+      in, add a card and some credits under **Settings** → **Billing**, and set a **monthly
+      spend limit** under **Settings** → **Limits**.
+- [ ] **2.** **Settings** → **API keys** → **Create key** → copy it (starts with `sk-ant-`) into
+      your notes. It's shown only once.
+- [ ] **3.** In Step 7 you'll also set `KOINE_HUB_LLM=anthropic`.
 
 ## Step 7. Start the hub on your server (15 min)
 
@@ -280,7 +283,7 @@ finishes before the next one. To paste in the Terminal, right-click (Mac: Cmd+V)
   | `GOOGLE_CLIENT_SECRET=` | from your notes |
   | `MICROSOFT_CLIENT_ID=` | from your notes (leave empty if you skipped Step 5) |
   | `MICROSOFT_CLIENT_SECRET=` | from your notes (leave empty if you skipped Step 5) |
-  | `ANTHROPIC_API_KEY=` | from your notes |
+  | `ANTHROPIC_API_KEY=` | leave empty (unless you did Step 6) |
 
   Leave every other line as it is.
 - [ ] **9.** Save and close: press **Ctrl+O**, then **Enter**, then **Ctrl+X**.
@@ -416,9 +419,9 @@ are the parts only you can do.
 
 ## Step 11. Pick your prices
 
-- [ ] **1.** Let your testers use it for a week or two. Then open the Anthropic Console →
-      **Usage** to see what you spent. Divide by the number of messages sent: that's your cost
-      per message.
+- [ ] **1.** Your running cost is the server, not messages: users' own assistants do the AI
+      work. So price on what teams get (shared workspace, admin, savings report, support),
+      not on message volume.
 - [ ] **2.** Decide two numbers: the **free messages per month** for individuals, and the
       **Team price per person per month**.
 
