@@ -78,7 +78,7 @@ connector → paste your hub's URL (`https://<hub>/mcp`) → Connect → *Contin
 Microsoft). Done: your assistant now sends Koine email from your own address. ChatGPT works the
 same in developer mode. Every Koine email ends with a one-click link, so recipients join the
 same way. Run a hub for your team or customers with `koine hub serve`
-([`DEPLOY.md`](DEPLOY.md#hosted-hub), step by step: [`docs/LAUNCH.md`](docs/LAUNCH.md)).
+([`DEPLOY.md`](DEPLOY.md#hosted-hub), beginner guide: [`docs/LAUNCH.md`](docs/LAUNCH.md)).
 
 **2. Your own node, your own email.**
 
