@@ -37,7 +37,7 @@ class HubConfig:
     secret: bytes
     google: IdPCreds | None = None
     microsoft: IdPCreds | None = None
-    llm: str = "mock"
+    llm: str = "none"  # agents fill packets themselves: no API calls, no key
     allowed_domains: tuple[str, ...] = ()
     mail_poll_s: int = 120
     operator: str = "the operator of this site"
@@ -92,7 +92,7 @@ class HubConfig:
             secret=load_secret(data, env.get("KOINE_HUB_SECRET", "")),
             google=creds("GOOGLE"),
             microsoft=creds("MICROSOFT", tenant=env.get("MICROSOFT_TENANT", "common")),
-            llm=env.get("KOINE_HUB_LLM", "mock"),
+            llm=env.get("KOINE_HUB_LLM", "none"),
             allowed_domains=domains,
             mail_poll_s=int(env.get("KOINE_HUB_MAIL_POLL_S", "120")),
             operator=env.get("KOINE_HUB_OPERATOR", "") or "the operator of this site",

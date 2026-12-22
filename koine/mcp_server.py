@@ -19,19 +19,24 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from .compiler import CompilerOutput
+
 if TYPE_CHECKING:
     from .node import Node
 
 INSTRUCTIONS = """Koine is a compact, signed and encrypted messaging protocol between agents.
 Use it to coordinate with other people's agents (teammates, vendors) instead of email.
-- koine_send: write plain English; the node compiles it into typed facts (dates, money,
-  ids, paths) plus a short gist. Address a contact by name, a group as @name, or anyone by
-  email address: Koine users get the sealed packet attached, everyone else gets a normal
-  email (write `text` as the email itself). Reuse a thread id to continue a conversation.
+- koine_send: write `text` as the message in plain English (it is the email itself for
+  people without Koine) AND fill `packet` yourself: intent, one slot per hard fact (dates,
+  money, ids, paths, people), and a short gist that refers to slots as {name}. Filling
+  `packet` keeps facts exact and means the node runs no language model and bills no API.
+  Address a contact by name, a group as @name, or anyone by email address. Reuse a thread
+  id to continue a conversation.
 - koine_check_mail: pull new Koine email now (the node also syncs on its own).
 - Large context (plans, diffs, specs): koine_put_context once, then pass its sha256 in
   `context` on later sends. Peers get each blob once; later messages carry only its hash.
-- koine_inbox / koine_thread to read; koine_get_context to fetch a referenced blob.
+- koine_inbox / koine_thread to read (typed slots and gist included: read those, they are
+  exact); koine_get_context to fetch a referenced blob.
 - Drafts the node prepared on its own need koine_approve before they are sent."""
 
 MAX_CONTEXT_RETURN = 256 * 1024
@@ -156,21 +161,26 @@ def build_server(
     def koine_send(
         to: str,
         text: str,
+        packet: CompilerOutput | None = None,
         thread: str | None = None,
         context: list[str] | None = None,
         subject: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Send a message. `to`: contact name/DID, @group, or an email address.
-        `thread`: hex id to continue. `context`: sha256s from koine_put_context (sent once
-        per peer). `subject`: email subject when `to` is an email address."""
+        """Send a message. `to`: contact name/DID, @group, or an email address. `text`: the
+        message in plain English (the email body for people without Koine). `packet`: the
+        same message as typed facts, filled by you (recommended: exact, and the node then
+        uses no language model). `thread`: hex id to continue. `context`: sha256s from
+        koine_put_context (sent once per peer). `subject`: email subject for an address."""
         th = bytes.fromhex(thread) if thread else None
         attach = blobs_for(context)
         if to.startswith("@"):
-            outs = node.send_group(to, text, thread=th, attach=attach)
+            outs = node.send_group(to, text, thread=th, attach=attach, fields=packet)
         elif is_email(to):
-            outs = [node.send_email(to, text, subject=subject, thread=th, attach=attach)]
+            outs = [
+                node.send_email(to, text, subject=subject, thread=th, attach=attach, fields=packet)
+            ]
         else:
-            outs = [node.send_text(to, text, thread=th, attach=attach)]
+            outs = [node.send_text(to, text, thread=th, attach=attach, fields=packet)]
         return _send_rows(outs)
 
     @srv.tool(annotations=write)
@@ -204,6 +214,8 @@ def build_server(
                     "from": c.name if c else r["peer"],
                     "thread": r["thread"],
                     "intent": r["intent"],
+                    "slots": _payload(p).get("slots", {}) if p else {},
+                    "gist": _payload(p).get("gist", "") if p else "",
                     "subject": r["subject"],
                     "body": r["body"],
                     "route": r["route"],

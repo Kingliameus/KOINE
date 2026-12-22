@@ -77,7 +77,8 @@ Pick the easiest that fits.
 connector → paste your hub's URL (`https://<hub>/mcp`) → Connect → *Continue with Google* (or
 Microsoft). Done: your assistant now sends Koine email from your own address. ChatGPT works the
 same in developer mode. Every Koine email ends with a one-click link, so recipients join the
-same way. Run a hub for your team or customers with `koine hub serve`
+same way. No API key and no per-message cost: your own Claude or ChatGPT does the language work
+on your subscription. Run a hub for your team or customers with `koine hub serve`
 ([`DEPLOY.md`](DEPLOY.md#hosted-hub), beginner guide: [`docs/LAUNCH.md`](docs/LAUNCH.md)).
 
 **2. Your own node, your own email.**
@@ -120,6 +121,12 @@ koine mcp-token                       # remote: /mcp on `koine serve`, bearer to
 KOINE_LLM=anthropic koine send Bob "..."   # Claude compiles and renders (or KOINE_LLM=ollama)
 koine send sam@example.com "..." -s "Launch date"    # email, sealed if Sam runs Koine
 ```
+
+**No API key needed.** Over MCP your assistant fills the typed packet itself (`packet` on
+`koine_send`: intent, one slot per fact, a short gist), so the node runs no language model and
+nothing is billed per message. A Claude or ChatGPT subscription covers it; its normal usage
+limits apply. Hubs work this way by default (`KOINE_HUB_LLM=none`); a local node does with
+`KOINE_LLM=none`. Set `anthropic` or `ollama` only for agents that send plain text alone.
 
 **A2A v1.0:** every node serves `/.well-known/agent-card.json` and accepts `SendMessage` at
 `/a2a/v1`, so A2A agents can reach a Koine node and `a2a+https://` contacts route over A2A.
@@ -177,7 +184,7 @@ published live-LLM benchmarks (`scripts/killgate.py --llm anthropic` runs one). 
 | `mail.py` | Koine over email: signed header, sealed attachments, IMAP/SMTP, Gmail, Graph |
 | `hub/` | hosted multi-user hub: Google/Microsoft sign-in, node per user, OAuth connector |
 
-Env: `KOINE_HOME`, `KOINE_LLM` (`mock|anthropic|ollama`), `KOINE_LLM_MODEL`, `KOINE_EMBEDDER`
+Env: `KOINE_HOME`, `KOINE_LLM` (`mock|none|anthropic|ollama`), `KOINE_LLM_MODEL`, `KOINE_EMBEDDER`
 (`auto|nomic|hash|…-binary`). Extras: `anthropic`, `mcp`, `hub`, `nomic`.
 </details>
 

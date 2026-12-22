@@ -150,7 +150,11 @@ Built on request so non-developers can use Koine from Claude or ChatGPT with the
 
 0.4.1: signup and connect are one pass (`test_one_step_connect_from_claude`); a sign-in link
 carrying another browser's connect request still requires *Allow*
-(`test_connect_link_from_elsewhere_still_asks`).
+(`test_connect_link_from_elsewhere_still_asks`). Agent-filled packets: with `KOINE_LLM=none`
+(the hub default) team, group and email sends over MCP make no LLM call and slots arrive
+exactly as the sending assistant wrote them (`tests/test_client_packet.py`). Fidelity then
+depends on the calling assistant's extraction, which the kill gate does not measure (it runs
+the node's own compiler).
 
 Hub deviations and limits:
 - Tokens bind to the hub's `/mcp` whatever `resource` the client asks for (it is the only resource).

@@ -40,12 +40,34 @@ Return ONLY JSON matching the schema. Reference time: {ref} (default zone {tz}).
 
 
 class CompilerOutput(BaseModel):
+    """Typed facts of one message. Also the MCP `packet` argument: an agent that fills it
+    itself needs no compile call (the node then makes no LLM call at all)."""
+
     model_config = ConfigDict(extra="ignore")
-    intent: str
-    slots: dict[str, Slot] = Field(default_factory=dict)
-    gist: str = Field(default="", max_length=GIST_MAX)
-    urgency: int = Field(default=0, ge=0, le=3)
-    reply_by: str | None = None
+    intent: str = Field(
+        description="The sender's main act.",
+        json_schema_extra={"enum": [i.name for i in Intent]},
+    )
+    slots: dict[str, Slot] = Field(
+        default_factory=dict,
+        description=(
+            "One entry per hard fact (dates, times, money, people, places, ids, quantities). "
+            "Prefer these names: " + ", ".join(SLOT_NAMES) + "; name2 for a second fact of "
+            "the same kind. Copy names, ids and numbers exactly. datetime value is "
+            "'YYYY-MM-DDTHH:MM' with an IANA tz, or 'YYYY-MM-DD' with tz null; money amount "
+            "is a plain decimal string with an ISO 4217 ccy; topic is a short text slot."
+        ),
+    )
+    gist: str = Field(
+        default="",
+        max_length=GIST_MAX,
+        description=(
+            "Remaining nuance in the sender's voice, referring to slots as {name} and never "
+            "restating their values. No greetings or sign-offs."
+        ),
+    )
+    urgency: int = Field(default=0, ge=0, le=3, description="0 none, 1 soon, 2 today, 3 now.")
+    reply_by: str | None = Field(default=None, description="ISO-8601 reply deadline, or null.")
 
     @field_validator("slots", mode="before")
     @classmethod
@@ -157,6 +179,23 @@ def compile_output(
         pkt.emb = space.encode(pkt.embed_input())
         pkt.emb_id = space.emb_id
     return pkt
+
+
+def compile_fields(
+    fields: CompilerOutput | dict[str, Any], space: EmbeddingSpace | None, ctx: CompileContext
+) -> SemanticPacket:
+    """A packet from facts the caller already extracted: no LLM involved."""
+    try:
+        out = CompilerOutput.model_validate(fields)
+    except ValidationError as e:
+        errs = "; ".join(
+            f"{'.'.join(str(x) for x in er['loc'])}: {er['msg']}" for er in e.errors()[:5]
+        )
+        raise CompileError(f"invalid packet: {errs}") from None
+    try:
+        return compile_output(out, space, ctx)
+    except ValueError as e:  # e.g. a malformed reply_by
+        raise CompileError(f"invalid packet: {e}") from None
 
 
 def compile_message(

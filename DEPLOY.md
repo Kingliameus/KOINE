@@ -9,7 +9,7 @@ Peers reach it over HTTPS. There is no central server, so each client runs its o
 | Image | `ghcr.io/kingliameus/koine-node:<version>` (non-root, `/data` volume, port 7420) |
 | TLS | Caddy in `deploy/docker-compose.yml` (automatic Let's Encrypt) |
 | Hub | `deploy/hub/docker-compose.yml`: multi-user, sign-in with Google/Microsoft ([below](#hosted-hub)) |
-| GPU | Not needed. The LLM runs on the Anthropic API; the optional nomic encoder (137M) runs on CPU. A GPU only helps a self-hosted LLM via Ollama |
+| GPU | Not needed. Over MCP the user's own assistant fills packets (no LLM on the node); otherwise the LLM runs on the Anthropic API. The optional nomic encoder (137M) runs on CPU. A GPU only helps a self-hosted LLM via Ollama |
 
 ## 1. One node on a VPS (TLS included)
 
@@ -131,7 +131,7 @@ the app *Internal* and skip both (team hubs).
 | `KOINE_HUB_DATA` | `~/.koine-hub` (`/data` in compose) | `hub.sqlite`, `hub.secret`, `users/<id>/` nodes |
 | `KOINE_HUB_SECRET` | generated into the data dir | signs sessions, seals mail tokens; keep it stable |
 | `KOINE_HUB_OPERATOR` | | your name + contact, shown on `/privacy` |
-| `KOINE_HUB_LLM` | `mock` | `anthropic` for real compile/render (one key for all users) |
+| `KOINE_HUB_LLM` | `none` | `none`: users' own Claude/ChatGPT fill packets, the hub makes no API calls. `anthropic`: the hub also compiles plain-text sends (one key, billed to you) |
 | `KOINE_HUB_ALLOWED_DOMAINS` | | e.g. `acme.com`: only these emails may sign up |
 | `KOINE_HUB_MAIL_POLL_S` | `120` | mailbox sync interval, 0 = off |
 
